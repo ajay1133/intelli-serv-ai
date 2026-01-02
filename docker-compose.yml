@@ -1,0 +1,100 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: agent-gateway-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-agent_gateway}
+      POSTGRES_USER: ${POSTGRES_USER:-agent_gateway}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agent_gateway}
+    ports:
+      - "${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - agent_gateway_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agent_gateway} -d ${POSTGRES_DB:-agent_gateway}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: agent-gateway-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: agent-gateway-server
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: ${SERVER_PORT:-8080}
+      # NOTE: Do not use host DATABASE_URL here; it commonly points to localhost and breaks in-container migrations.
+      # If you need to override, set DATABASE_URL_DOCKER.
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://${POSTGRES_USER:-agent_gateway}:${POSTGRES_PASSWORD:-agent_gateway}@postgres:5432/${POSTGRES_DB:-agent_gateway}?schema=public}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-change-me}
+      JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+      JWT_REFRESH_TTL_SECONDS: ${JWT_REFRESH_TTL_SECONDS:-2592000}
+      VENDOR_A_TIMEOUT_MS: ${VENDOR_A_TIMEOUT_MS:-1800}
+      VENDOR_B_TIMEOUT_MS: ${VENDOR_B_TIMEOUT_MS:-1800}
+      DEFAULT_MAX_RETRIES: ${DEFAULT_MAX_RETRIES:-2}
+      DEFAULT_INITIAL_BACKOFF_MS: ${DEFAULT_INITIAL_BACKOFF_MS:-150}
+      S3_BUCKET: ${S3_BUCKET:-mtama-development-asp1}
+      S3_REGION: ${S3_REGION:-asia-south-pacific-1}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-}
+      S3_PRESIGN_EXPIRES_SECONDS: ${S3_PRESIGN_EXPIRES_SECONDS:-900}
+      # Credentials used for generating presigned S3 URLs.
+      # On EC2, set these on the instance (env, .env file, or your deploy system).
+      # Note: For production, prefer IAM roles over long-lived access keys when possible.
+      S3_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+
+  worker:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: agent-gateway-worker
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://${POSTGRES_USER:-agent_gateway}:${POSTGRES_PASSWORD:-agent_gateway}@postgres:5432/${POSTGRES_DB:-agent_gateway}?schema=public}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      MOCK_MCP_VENDOR_BASE_URL: ${MOCK_MCP_VENDOR_BASE_URL:-http://server:8080}
+      S3_BUCKET: ${S3_BUCKET:-mtama-development-asp1}
+      S3_REGION: ${S3_REGION:-asia-south-pacific-1}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-}
+      S3_PRESIGN_EXPIRES_SECONDS: ${S3_PRESIGN_EXPIRES_SECONDS:-900}
+      S3_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    command: ["node", "dist/worker.js"]
+
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: agent-gateway-client
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://127.0.0.1:8080}
+    depends_on:
+      - server
+    ports:
+      - "${CLIENT_PORT:-5173}:5173"
+
+volumes:
+  agent_gateway_pgdata:

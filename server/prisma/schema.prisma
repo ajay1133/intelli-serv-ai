@@ -1,0 +1,479 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Provider {
+  vendorA
+  vendorB
+}
+
+enum CurrencyUnit {
+  USD
+  EUR
+}
+
+enum SubscriptionValidityUnit {
+  DAY
+  MONTH
+  YEAR
+}
+
+enum AccountType {
+  INDIVIDUAL
+  ORGANIZATION
+}
+
+enum AgentType {
+  CHATBOT
+  VOICEBOT
+  CHAT_VOICE_BOT
+}
+
+enum DataType {
+  TEXT
+  AUDIO
+}
+
+enum V2Status {
+  ACTIVE
+  DISABLED
+}
+
+enum UserType {
+  ADMIN
+  VENDOR
+  TENANT
+  CONSUMER
+}
+
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  apiKey    String   @unique
+  createdAt DateTime @default(now())
+
+  agents   Agent[]
+  sessions Session[]
+  usage    UsageEvent[]
+}
+
+model Agent {
+  id               String    @id @default(cuid())
+  tenantId         String
+  name             String
+  primaryProvider  Provider
+  fallbackProvider Provider?
+  systemPrompt     String
+  enabledTools     String[]  @default([])
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  sessions Session[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  tenantId   String
+  agentId    String
+  customerId String
+  createdAt  DateTime @default(now())
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  agent    Agent     @relation(fields: [agentId], references: [id])
+  messages Message[]
+
+  @@index([tenantId])
+  @@index([tenantId, agentId])
+  @@index([tenantId, customerId])
+}
+
+model Message {
+  id             String   @id @default(cuid())
+  tenantId       String
+  sessionId      String
+  role           String
+  content        String
+  createdAt      DateTime @default(now())
+  idempotencyKey String?
+
+  session Session @relation(fields: [sessionId], references: [id])
+
+  @@unique([tenantId, sessionId, idempotencyKey])
+  @@index([tenantId])
+  @@index([tenantId, sessionId])
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(cuid())
+  tenantId       String
+  idempotencyKey String
+  sessionId      String
+  agentId        String
+  requestHash    String
+  status         String
+  responseJson   Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId])
+}
+
+model ProviderCallEvent {
+  id           String   @id @default(cuid())
+  tenantId     String
+  agentId      String
+  sessionId    String
+  messageId    String
+  provider     Provider
+  status       String
+  latencyMs    Int
+  tokensIn     Int?
+  tokensOut    Int?
+  errorCode    String?
+  errorMessage String?
+  retryAfterMs Int?
+  createdAt    DateTime @default(now())
+
+  @@index([tenantId])
+  @@index([tenantId, sessionId])
+}
+
+model UsageEvent {
+  id        String   @id @default(cuid())
+  tenantId  String
+  agentId   String
+  sessionId String
+  provider  Provider
+  tokensIn  Int
+  tokensOut Int
+  costUsd   Decimal  @db.Decimal(10, 6)
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, agentId])
+}
+
+// ----------------------------
+// V2 models (auth + subscriptions + ledger)
+// Kept alongside V1 models for a gradual migration.
+// ----------------------------
+
+model AdminAccount {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  status       V2Status @default(ACTIVE)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model VendorAccount {
+  id              String   @id @default(cuid())
+  name            String
+  email           String   @unique
+  passwordHash    String
+  provider        Provider
+  apiKey          String   @unique
+  totalTokens     Int      @default(0)
+  remainingTokens Int      @default(0)
+  status          V2Status @default(ACTIVE)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  plans         VendorPlan[]
+  subscriptions VendorTenantSubscription[]
+  agentVendors  AgentVendorLink[]
+  transactions  AgentConsumerTransaction[]
+}
+
+model DefaultRateLimitForUserType {
+  id                       String   @id @default(cuid())
+  userType                 UserType @unique
+  maxRequestsLimitPerSecond Int
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+}
+
+model RateLimit {
+  id                         String   @id @default(cuid())
+  apiKey                     String   @unique
+  userType                   UserType
+  maxRequestsAllowedPerSecond Int
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  requestLimit RequestLimit?
+
+  @@index([userType])
+}
+
+model RequestLimit {
+  id                                   String   @id @default(cuid())
+  apiKey                               String   @unique
+  lastTrackedPerSecondRequestsIsoTime  DateTime
+  lastTrackedPerSecondRequestsCount    Int
+  createdAt                            DateTime @default(now())
+  updatedAt                            DateTime @updatedAt
+
+  rateLimit RateLimit @relation(fields: [apiKey], references: [apiKey])
+}
+
+model AuthSession {
+  id               String    @id @default(cuid())
+  userType         UserType
+  userId           String
+  refreshTokenHash String
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([userType, userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userType  UserType
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userType, userId])
+  @@index([expiresAt])
+}
+
+model MockEmail {
+  id        String   @id @default(cuid())
+  toEmail   String
+  subject   String
+  bodyText  String
+  createdAt DateTime @default(now())
+
+  @@index([toEmail])
+  @@index([createdAt])
+}
+
+model VendorPlan {
+  id            String       @id @default(cuid())
+  vendorId      String
+  validityAmount Int
+  validityUnit   SubscriptionValidityUnit
+  tokens        Int
+  cost          Decimal      @db.Decimal(12, 4)
+  costUnit      CurrencyUnit
+  status        V2Status     @default(ACTIVE)
+  lastUpdatedAt DateTime     @updatedAt
+  createdAt     DateTime     @default(now())
+
+  vendor        VendorAccount              @relation(fields: [vendorId], references: [id])
+  subscriptions VendorTenantSubscription[]
+
+  @@index([vendorId])
+}
+
+model TenantAccount {
+  id                  String      @id @default(cuid())
+  name                String
+  email               String      @unique
+  passwordHash        String
+  accountType         AccountType
+  address             String?
+  organizationName    String?
+  organizationAddress String?
+  status              V2Status    @default(ACTIVE)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  vendorSubscriptions   VendorTenantSubscription[]
+  consumerSubscriptions TenantConsumerSubscription[]
+  agents                TenantAgent[]
+  transactions          AgentConsumerTransaction[]
+
+  @@index([email])
+}
+
+model VendorTenantSubscription {
+  id              String       @id @default(cuid())
+  vendorId        String
+  tenantId        String
+  planId          String
+  tokensGranted   Int
+  tokensRemaining Int
+  costBilled      Decimal      @db.Decimal(12, 4)
+  billedUnit      CurrencyUnit
+  apiKey          String       @unique
+  validTill       DateTime
+  status          V2Status     @default(ACTIVE)
+  createdAt       DateTime     @default(now())
+  lastUpdatedAt   DateTime     @updatedAt
+
+  vendor VendorAccount @relation(fields: [vendorId], references: [id])
+  tenant TenantAccount @relation(fields: [tenantId], references: [id])
+  plan   VendorPlan    @relation(fields: [planId], references: [id])
+
+  transactions AgentConsumerTransaction[]
+  agents       TenantAgent[]
+  agentKeys    TenantAgentSubscription[]
+
+  @@index([vendorId])
+  @@index([tenantId])
+}
+
+model Consumer {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  apiKey    String   @unique
+  status    V2Status @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenantSubscriptions TenantConsumerSubscription[]
+  transactions        AgentConsumerTransaction[]
+}
+
+model TenantConsumerSubscription {
+  id              String   @id @default(cuid())
+  tenantId        String
+  consumerId      String
+  tokensGranted   Int
+  tokensRemaining Int
+  validTill       DateTime
+  status          V2Status @default(ACTIVE)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant   TenantAccount @relation(fields: [tenantId], references: [id])
+  consumer Consumer      @relation(fields: [consumerId], references: [id])
+
+  @@unique([tenantId, consumerId])
+  @@index([tenantId])
+  @@index([consumerId])
+}
+
+model TenantAgent {
+  id               String       @id @default(cuid())
+  tenantId         String
+  vendorSubscriptionId String?
+  name             String
+  agentType        AgentType
+  systemPrompt     String       @default("You are a helpful assistant.")
+  tokensUsed       Int          @default(0)
+  incurredCost     Decimal      @default(0) @db.Decimal(18, 9)
+  incurredCostUnit CurrencyUnit @default(USD)
+  status           V2Status     @default(ACTIVE)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  tenant       TenantAccount              @relation(fields: [tenantId], references: [id])
+  vendorSubscription VendorTenantSubscription? @relation(fields: [vendorSubscriptionId], references: [id])
+  subscriptionKeys TenantAgentSubscription[]
+  vendors      AgentVendorLink[]
+  transactions AgentConsumerTransaction[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@index([vendorSubscriptionId])
+}
+
+model TenantAgentSubscription {
+  id             String   @id @default(cuid())
+  agentId        String
+  subscriptionId String
+  priority       Int
+  createdAt      DateTime @default(now())
+
+  agent        TenantAgent             @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  subscription VendorTenantSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, priority])
+  @@unique([agentId, subscriptionId])
+  @@index([subscriptionId])
+}
+
+model AgentVendorLink {
+  id        String   @id @default(cuid())
+  agentId   String
+  vendorId  String
+  status    V2Status @default(ACTIVE)
+  createdAt DateTime @default(now())
+
+  agent  TenantAgent   @relation(fields: [agentId], references: [id])
+  vendor VendorAccount @relation(fields: [vendorId], references: [id])
+
+  @@unique([agentId, vendorId])
+  @@index([vendorId])
+}
+
+model AgentConsumerTransaction {
+  id             String   @id @default(cuid())
+  tenantId       String
+  consumerId     String
+  agentId        String
+  vendorId       String
+  subscriptionId String
+  dataType       DataType
+
+  requestText  String
+  responseText String?
+
+  idempotencyKey String?
+
+  audioBucket      String?
+  audioKey         String?
+  audioContentType String?
+
+  tokensUsed       Int          @default(0)
+  incurredCost     Decimal      @default(0) @db.Decimal(18, 9)
+  incurredCostUnit CurrencyUnit @default(USD)
+  status           String       @default("QUEUED")
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  tenant       TenantAccount            @relation(fields: [tenantId], references: [id])
+  consumer     Consumer                 @relation(fields: [consumerId], references: [id])
+  agent        TenantAgent              @relation(fields: [agentId], references: [id])
+  vendor       VendorAccount            @relation(fields: [vendorId], references: [id])
+  subscription VendorTenantSubscription @relation(fields: [subscriptionId], references: [id])
+
+  @@index([tenantId])
+  @@index([consumerId])
+  @@index([consumerId, createdAt])
+  @@index([agentId])
+  @@index([vendorId])
+  @@index([idempotencyKey])
+
+  @@map("AgentsConsumersTransactions")
+}
+
+model V2IdempotencyRecord {
+  id             String   @id @default(cuid())
+  consumerId     String
+  idempotencyKey String
+  transactionId  String?
+  requestHash    String
+  status         String
+  responseJson   Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([consumerId, idempotencyKey])
+  @@index([consumerId])
+}
