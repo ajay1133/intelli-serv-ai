@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AppBar,
+  Alert,
+  Autocomplete,
   Box,
   Button,
   Dialog,
@@ -21,16 +23,23 @@ import {
 } from '@mui/material'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import AddIcon from '@mui/icons-material/Add'
+import { DataGrid, type GridColDef } from '@mui/x-data-grid'
 import { v2ChangePassword, v2VendorLogin } from '../api/v2Auth'
 import {
   v2VendorCreatePlan,
   v2VendorCreateSubscription,
   v2VendorGetMe,
+  v2VendorListAgents,
+  v2VendorListConsumers,
   v2VendorListPlans,
   v2VendorListSubscriptions,
   v2VendorListTenants,
+  v2VendorListUsageHistory,
   v2VendorUpdateMe,
   v2VendorUpdatePlan,
+  type V2VendorAgentLite,
+  type V2VendorConsumerLite,
+  type V2VendorUsageHistoryItem,
   type V2TenantLite,
   type V2VendorPlan,
   type V2VendorSubscription,
@@ -38,7 +47,7 @@ import {
 
 type ValidityUnit = 'DAY' | 'MONTH' | 'YEAR'
 
-type VendorTabKey = 'account' | 'tokens' | 'plans' | 'subscriptions' | 'password'
+type VendorTabKey = 'account' | 'tokens' | 'plans' | 'subscriptions' | 'transactions' | 'password'
 
 function safeGetItem(key: string): string | null {
   try {
@@ -64,12 +73,25 @@ export function VendorPanelPage() {
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [accessToken, setAccessToken] = useState('')
+  const [accessToken, setAccessToken] = useState(() => safeGetItem(STORAGE_VENDOR_ACCESS) ?? '')
 
   const [me, setMe] = useState<any>(null)
   const [plans, setPlans] = useState<V2VendorPlan[]>([])
   const [subs, setSubs] = useState<V2VendorSubscription[]>([])
   const [tenants, setTenants] = useState<V2TenantLite[]>([])
+  const [consumers, setConsumers] = useState<V2VendorConsumerLite[]>([])
+  const [agents, setAgents] = useState<V2VendorAgentLite[]>([])
+
+  const [txFrom, setTxFrom] = useState('')
+  const [txTo, setTxTo] = useState('')
+  const [txTenant, setTxTenant] = useState<V2TenantLite | null>(null)
+  const [txConsumer, setTxConsumer] = useState<V2VendorConsumerLite | null>(null)
+  const [txAgent, setTxAgent] = useState<V2VendorAgentLite | null>(null)
+  const [txLimit, setTxLimit] = useState(50)
+  const [txCursor, setTxCursor] = useState<string | null>(null)
+  const [txCursorHistory, setTxCursorHistory] = useState<string[]>([])
+  const [txNextCursor, setTxNextCursor] = useState<string | null>(null)
+  const [txItems, setTxItems] = useState<V2VendorUsageHistoryItem[]>([])
 
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -102,9 +124,6 @@ export function VendorPanelPage() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    const savedAccess = safeGetItem(STORAGE_VENDOR_ACCESS)
-    if (savedAccess) setAccessToken(savedAccess)
-
     // Keep seeded defaults for convenience
     const savedEmail = safeGetItem('v2_vendor_email')
     const savedPw = safeGetItem('v2_vendor_password')
@@ -116,21 +135,134 @@ export function VendorPanelPage() {
 
   const activePlanOptions = useMemo(() => plans.filter((p) => p.status === 'ACTIVE'), [plans])
 
+  const planColumns = useMemo<GridColDef<V2VendorPlan>[]>(
+    () => [
+      {
+        field: 'validity',
+        headerName: 'Validity',
+        width: 160,
+        valueGetter: (_v, r) => `${r.validityAmount} ${r.validityUnit}`,
+      },
+      { field: 'tokens', headerName: 'Tokens', width: 120, type: 'number' },
+      {
+        field: 'cost',
+        headerName: 'Cost',
+        width: 150,
+        valueGetter: (_v, r) => `${r.cost} ${r.costUnit}`,
+      },
+      { field: 'status', headerName: 'Status', width: 120 },
+      {
+        field: 'createdAt',
+        headerName: 'Created',
+        width: 180,
+        valueGetter: (_v, r) => r.createdAt,
+        renderCell: (p) => {
+          const d = p.value ? new Date(String(p.value)) : null
+          return <>{d && Number.isFinite(d.getTime()) ? d.toLocaleString() : ''}</>
+        },
+      },
+    ],
+    [],
+  )
+
+  const subscriptionColumns = useMemo<GridColDef<V2VendorSubscription>[]>(
+    () => [
+      { field: 'tenant', headerName: 'Tenant', flex: 1, minWidth: 180, valueGetter: (_v, r) => r.tenant?.name ?? '' },
+      {
+        field: 'plan',
+        headerName: 'Plan',
+        flex: 1,
+        minWidth: 240,
+        valueGetter: (_v, r) => `${r.plan.tokens} tokens • ${r.plan.validityAmount} ${r.plan.validityUnit}`,
+      },
+      { field: 'tokensGranted', headerName: 'Tokens granted', width: 140, type: 'number' },
+      { field: 'tokensRemaining', headerName: 'Tokens remaining', width: 150, type: 'number' },
+      {
+        field: 'costBilled',
+        headerName: 'Cost billed',
+        width: 140,
+        valueGetter: (_v, r) => `${r.costBilled} ${r.billedUnit}`,
+      },
+      {
+        field: 'validTill',
+        headerName: 'Valid till',
+        width: 180,
+        valueGetter: (_v, r) => r.validTill,
+        renderCell: (p) => {
+          const d = p.value ? new Date(String(p.value)) : null
+          return <>{d && Number.isFinite(d.getTime()) ? d.toLocaleString() : ''}</>
+        },
+      },
+      { field: 'status', headerName: 'Status', width: 120 },
+      { field: 'apiKey', headerName: 'Tenant API Key', flex: 1, minWidth: 240 },
+    ],
+    [],
+  )
+
+  const txColumns = useMemo<GridColDef<V2VendorUsageHistoryItem>[]>(
+    () => [
+      {
+        field: 'createdAt',
+        headerName: 'Created',
+        width: 180,
+        valueGetter: (_v, r) => r.createdAt,
+        renderCell: (p) => {
+          const d = p.value ? new Date(String(p.value)) : null
+          return <>{d && Number.isFinite(d.getTime()) ? d.toLocaleString() : ''}</>
+        },
+      },
+      { field: 'status', headerName: 'Status', width: 110 },
+      { field: 'tenant', headerName: 'Tenant', width: 180, valueGetter: (_v, r) => r.tenant?.name ?? '' },
+      { field: 'consumer', headerName: 'Consumer', width: 180, valueGetter: (_v, r) => r.consumer?.name ?? '' },
+      { field: 'agent', headerName: 'Agent', width: 180, valueGetter: (_v, r) => r.agent?.name ?? '' },
+      { field: 'vendorHttpStatus', headerName: 'HTTP', width: 90 },
+      { field: 'latencyMs', headerName: 'Latency (ms)', width: 120 },
+      { field: 'errorCode', headerName: 'Error code', width: 140 },
+      { field: 'errorMessage', headerName: 'Error message', width: 200 },
+      { field: 'tokensUsed', headerName: 'Tokens', width: 110 },
+      { field: 'incurredCost', headerName: 'Cost', width: 110 },
+      { field: 'incurredCostUnit', headerName: 'Unit', width: 90 },
+      { field: 'prompt', headerName: 'Prompt', flex: 1, minWidth: 260 },
+      { field: 'responseText', headerName: 'Response', flex: 2, minWidth: 260 },
+      {
+        field: 'audio',
+        headerName: 'Audio',
+        width: 140,
+        sortable: false,
+        filterable: false,
+        renderCell: (p) => {
+          const url = p.row.audio?.playbackUrl
+          if (!url) return <>-</>
+          return (
+            <Button size="small" component="a" href={url} target="_blank" rel="noreferrer">
+              Play
+            </Button>
+          )
+        },
+      },
+    ],
+    [],
+  )
+
   async function refresh() {
     if (!loggedIn) return
     setError(null)
     setLoading(true)
     try {
-      const [meResp, plansResp, subsResp, tenantsResp] = await Promise.all([
+      const [meResp, plansResp, subsResp, tenantsResp, consumersResp, agentsResp] = await Promise.all([
         v2VendorGetMe({ accessToken }),
         v2VendorListPlans({ accessToken }),
         v2VendorListSubscriptions({ accessToken }),
         v2VendorListTenants({ accessToken }),
+        v2VendorListConsumers({ accessToken }),
+        v2VendorListAgents({ accessToken }),
       ])
       setMe(meResp.vendor)
       setPlans(plansResp.plans)
       setSubs(subsResp.subscriptions)
       setTenants(tenantsResp.tenants)
+      setConsumers(consumersResp.consumers)
+      setAgents(agentsResp.agents)
 
       setVendorTotalTokens(meResp.vendor ? String(meResp.vendor.totalTokens) : '')
     } catch (e) {
@@ -138,10 +270,60 @@ export function VendorPanelPage() {
       setPlans([])
       setSubs([])
       setTenants([])
+      setConsumers([])
+      setAgents([])
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setLoading(false)
     }
+  }
+
+  async function loadTxPage(params?: { cursor?: string | null }) {
+    if (!loggedIn) return
+    setError(null)
+    setLoading(true)
+    try {
+      const resp = await v2VendorListUsageHistory({
+        accessToken,
+        limit: txLimit,
+        cursor: params?.cursor ?? txCursor,
+        from: txFrom ? new Date(txFrom).toISOString() : undefined,
+        to: txTo ? new Date(txTo).toISOString() : undefined,
+        tenantIds: txTenant ? [txTenant.id] : undefined,
+        consumerIds: txConsumer ? [txConsumer.id] : undefined,
+        agentIds: txAgent ? [txAgent.id] : undefined,
+      })
+      setTxItems(resp.items)
+      setTxNextCursor(resp.nextCursor)
+    } catch (e) {
+      setTxItems([])
+      setTxNextCursor(null)
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function applyTxFilters() {
+    setTxCursorHistory([])
+    setTxCursor(null)
+    await loadTxPage({ cursor: null })
+  }
+
+  async function nextTxPage() {
+    if (!txNextCursor) return
+    setTxCursorHistory((prev) => [...prev, txCursor ?? ''])
+    setTxCursor(txNextCursor)
+    await loadTxPage({ cursor: txNextCursor })
+  }
+
+  async function prevTxPage() {
+    if (txCursorHistory.length === 0) return
+    const prev = txCursorHistory[txCursorHistory.length - 1]
+    setTxCursorHistory((h) => h.slice(0, -1))
+    const cursor = prev || null
+    setTxCursor(cursor)
+    await loadTxPage({ cursor })
   }
 
   useEffect(() => {
@@ -149,6 +331,13 @@ export function VendorPanelPage() {
     void refresh()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken])
+
+  useEffect(() => {
+    if (!loggedIn) return
+    if (tab !== 'transactions') return
+    void loadTxPage({ cursor: txCursor })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab])
 
   async function login() {
     setLoading(true)
@@ -356,9 +545,7 @@ export function VendorPanelPage() {
               </Box>
 
               {error ? (
-                <Typography variant="body2" color="error">
-                  {error}
-                </Typography>
+                <Alert severity="error">{error}</Alert>
               ) : null}
             </Box>
           </Paper>
@@ -387,9 +574,9 @@ export function VendorPanelPage() {
       <Box sx={{ p: 3, display: 'grid', placeItems: 'start center' }}>
         <Paper sx={{ p: 3, width: 1000, maxWidth: '96vw' }}>
           {error ? (
-            <Typography variant="body2" color="error" sx={{ mb: 2 }}>
+            <Alert severity="error" sx={{ mb: 2 }}>
               {error}
-            </Typography>
+            </Alert>
           ) : null}
 
           <Tabs value={tab} onChange={(_e, v) => setTab(v)}>
@@ -397,7 +584,8 @@ export function VendorPanelPage() {
             <Tab value="tokens" label="Tokens" />
             <Tab value="plans" label="Plans" />
             <Tab value="subscriptions" label="Subscriptions" />
-            <Tab value="password" label="Password" />
+            <Tab value="transactions" label="Transactions" />
+            <Tab value="password" label="Change Password" />
           </Tabs>
 
           <Box sx={{ height: 16 }} />
@@ -406,7 +594,46 @@ export function VendorPanelPage() {
             <Box sx={{ display: 'grid', gap: 2 }}>
               <Typography variant="h6">Vendor</Typography>
               <Paper variant="outlined" sx={{ p: 2 }}>
-                <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{me ? JSON.stringify(me, null, 2) : '-'}</pre>
+                {me ? (
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: '180px 1fr',
+                      gap: 1,
+                      maxWidth: 720,
+                      alignItems: 'center',
+                    }}
+                  >
+                    <Typography variant="body2" sx={{ opacity: 0.75 }}>
+                      Name
+                    </Typography>
+                    <Typography variant="body2">{String(me.name ?? '')}</Typography>
+
+                    <Typography variant="body2" sx={{ opacity: 0.75 }}>
+                      Email
+                    </Typography>
+                    <Typography variant="body2">{String(me.email ?? '')}</Typography>
+
+                    <Typography variant="body2" sx={{ opacity: 0.75 }}>
+                      Status
+                    </Typography>
+                    <Typography variant="body2">{String(me.status ?? '')}</Typography>
+
+                    <Typography variant="body2" sx={{ opacity: 0.75 }}>
+                      Total tokens
+                    </Typography>
+                    <Typography variant="body2">{String(me.totalTokens ?? '')}</Typography>
+
+                    <Typography variant="body2" sx={{ opacity: 0.75 }}>
+                      Remaining tokens
+                    </Typography>
+                    <Typography variant="body2">{String(me.remainingTokens ?? '')}</Typography>
+                  </Box>
+                ) : (
+                  <Typography variant="body2" sx={{ opacity: 0.75 }}>
+                    -
+                  </Typography>
+                )}
               </Paper>
             </Box>
           ) : null}
@@ -430,6 +657,92 @@ export function VendorPanelPage() {
             </Box>
           ) : null}
 
+          {tab === 'transactions' ? (
+            <Box sx={{ display: 'grid', gap: 2 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Typography variant="h6">Transactions</Typography>
+                <Box sx={{ display: 'flex', gap: 1 }}>
+                  <Button variant="outlined" onClick={() => void prevTxPage()} disabled={loading || txCursorHistory.length === 0}>
+                    Prev
+                  </Button>
+                  <Button variant="outlined" onClick={() => void nextTxPage()} disabled={loading || !txNextCursor}>
+                    Next
+                  </Button>
+                </Box>
+              </Box>
+
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 1 }}>
+                <Autocomplete
+                  options={tenants}
+                  value={txTenant}
+                  onChange={(_e, v) => setTxTenant(v)}
+                  getOptionLabel={(o) => o.name}
+                  renderInput={(params) => <TextField {...params} label="Tenant" size="small" fullWidth />}
+                  disabled={loading}
+                />
+
+                <Autocomplete
+                  options={consumers}
+                  value={txConsumer}
+                  onChange={(_e, v) => setTxConsumer(v)}
+                  getOptionLabel={(o) => o.name}
+                  renderInput={(params) => <TextField {...params} label="Consumer" size="small" fullWidth />}
+                  disabled={loading}
+                />
+
+                <Autocomplete
+                  options={agents}
+                  value={txAgent}
+                  onChange={(_e, v) => setTxAgent(v)}
+                  getOptionLabel={(o) => (o.tenant ? `${o.name} (${o.tenant.name})` : o.name)}
+                  renderInput={(params) => <TextField {...params} label="Agent" size="small" fullWidth />}
+                  disabled={loading}
+                />
+
+                <TextField
+                  label="Page size"
+                  type="number"
+                  size="small"
+                  fullWidth
+                  value={txLimit}
+                  onChange={(e) => setTxLimit(Number(e.target.value))}
+                  disabled={loading}
+                />
+
+                <TextField
+                  label="From"
+                  type="datetime-local"
+                  size="small"
+                  fullWidth
+                  value={txFrom}
+                  onChange={(e) => setTxFrom(e.target.value)}
+                  disabled={loading}
+                  InputLabelProps={{ shrink: true }}
+                />
+
+                <TextField
+                  label="To"
+                  type="datetime-local"
+                  size="small"
+                  fullWidth
+                  value={txTo}
+                  onChange={(e) => setTxTo(e.target.value)}
+                  disabled={loading}
+                  InputLabelProps={{ shrink: true }}
+                />
+
+                <Button variant="contained" onClick={() => void applyTxFilters()} disabled={loading}>
+                  Apply
+                </Button>
+                <div />
+              </Box>
+
+              <div style={{ width: '100%' }}>
+                <DataGrid rows={txItems} columns={txColumns} getRowId={(r) => r.id} disableRowSelectionOnClick loading={loading} />
+              </div>
+            </Box>
+          ) : null}
+
           {tab === 'plans' ? (
             <Box sx={{ display: 'grid', gap: 2 }}>
               <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -443,9 +756,16 @@ export function VendorPanelPage() {
                 </Button>
               </Box>
 
-              <Paper variant="outlined" sx={{ p: 2 }}>
-                <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{JSON.stringify(plans, null, 2)}</pre>
-              </Paper>
+              <div style={{ height: 460, width: '100%' }}>
+                <DataGrid
+                  rows={plans}
+                  columns={planColumns}
+                  getRowId={(r) => r.id}
+                  disableRowSelectionOnClick
+                  loading={loading}
+                  pageSizeOptions={[10, 25, 50, 100]}
+                />
+              </div>
             </Box>
           ) : null}
 
@@ -465,9 +785,16 @@ export function VendorPanelPage() {
                 </Typography>
               ) : null}
 
-              <Paper variant="outlined" sx={{ p: 2 }}>
-                <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{JSON.stringify(subs, null, 2)}</pre>
-              </Paper>
+              <div style={{ height: 460, width: '100%' }}>
+                <DataGrid
+                  rows={subs}
+                  columns={subscriptionColumns}
+                  getRowId={(r) => r.id}
+                  disableRowSelectionOnClick
+                  loading={loading}
+                  pageSizeOptions={[10, 25, 50, 100]}
+                />
+              </div>
               <Typography variant="body2" sx={{ opacity: 0.75 }}>
                 The API key is saved to mock email for the tenant (see Admin → mock-emails).
               </Typography>
@@ -576,7 +903,7 @@ export function VendorPanelPage() {
               <MenuItem value="">-- select --</MenuItem>
               {plans.map((p) => (
                 <MenuItem key={p.id} value={p.id}>
-                  {p.id.slice(0, 8)}… ({p.tokens} tokens, {p.cost} {p.costUnit}, {p.status})
+                  {p.tokens} tokens, {p.cost} {p.costUnit}, valid for {p.validityAmount} {p.validityUnit} ({p.status})
                 </MenuItem>
               ))}
             </Select>
@@ -673,7 +1000,7 @@ export function VendorPanelPage() {
               <MenuItem value="">-- select --</MenuItem>
               {tenants.map((t) => (
                 <MenuItem key={t.id} value={t.id}>
-                  {t.name} ({t.email})
+                  {t.name}
                 </MenuItem>
               ))}
             </Select>

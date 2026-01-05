@@ -1,9 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AdminPanelPage } from './AdminPanelPage'
-import { ConsumerPanelPage } from './ConsumerPanelPage'
-import { TenantPanelPage } from './TenantPanelPage'
-import { VendorPanelPage } from './VendorPanelPage'
-import { v2TenantRegister, v2UnifiedLogin, v2VendorRegister } from '../api/v2Auth'
+import { v2TenantRegister, v2UnifiedLogin } from '../api/v2Auth'
 import styles from './HomePage.module.scss'
 
 type Slide = {
@@ -70,9 +66,6 @@ function Arrow(props: { x1: number; y1: number; x2: number; y2: number }) {
 }
 
 export function HomePage() {
-  type Role = 'ADMIN' | 'VENDOR' | 'TENANT' | 'CONSUMER'
-  type Page = 'HOME' | Role
-
   function safeGetItem(key: string): string | null {
     try {
       return localStorage.getItem(key)
@@ -97,7 +90,6 @@ export function HomePage() {
     }
   }
 
-  const [activePage, setActivePage] = useState<Page>('HOME')
   const [authOpen, setAuthOpen] = useState(false)
   const [signupOpen, setSignupOpen] = useState(false)
 
@@ -105,7 +97,6 @@ export function HomePage() {
   const [password, setPassword] = useState('')
   const [consumerApiKey, setConsumerApiKey] = useState('')
 
-  const [signupType, setSignupType] = useState<'VENDOR' | 'TENANT'>('VENDOR')
   const [signupName, setSignupName] = useState('')
   const [signupEmail, setSignupEmail] = useState('')
   const [signupTenantAccountType, setSignupTenantAccountType] = useState<'INDIVIDUAL' | 'ORGANIZATION'>('INDIVIDUAL')
@@ -116,31 +107,53 @@ export function HomePage() {
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const isLoggedIn = activePage !== 'HOME'
   const showSignup = signupOpen
   const showAuth = authOpen && !signupOpen
-  const showGallery = activePage === 'HOME' && !showAuth && !showSignup
+  const showGallery = !showAuth && !showSignup
+
+  function detectDashboardPath(): string | null {
+    const admin = safeGetItem('v2_admin_access_token')
+    const tenant = safeGetItem('v2_tenant_access_token')
+    const consumer = safeGetItem('v2_consumer_api_key')
+
+    if (admin) return '/admin'
+    if (tenant) return '/tenant'
+    if (consumer) return '/consumer'
+    return null
+  }
+
+  function goToDashboard(path: string) {
+    // Use hard navigation so refresh preserves the route.
+    window.location.assign(path)
+  }
+
+  const isLoggedIn = Boolean(detectDashboardPath())
 
   useEffect(() => {
-    setEmail(safeGetItem('v2_vendor_email') || safeGetItem('v2_tenant_email') || 'admin@example.com')
-    setPassword(safeGetItem('v2_vendor_password') || safeGetItem('v2_tenant_password') || 'TempPassword123!')
+    setEmail(safeGetItem('v2_tenant_email') || 'admin@example.com')
+    setPassword(safeGetItem('v2_tenant_password') || 'TempPassword123!')
     setConsumerApiKey(safeGetItem('v2_consumer_api_key') || '')
+  }, [])
+
+  useEffect(() => {
+    if (window.location.pathname !== '/') return
+    const next = detectDashboardPath()
+    if (next) goToDashboard(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function logoutAll() {
     safeRemoveItem('v2_admin_access_token')
     safeRemoveItem('v2_admin_refresh_token')
-    safeRemoveItem('v2_vendor_access_token')
-    safeRemoveItem('v2_vendor_refresh_token')
     safeRemoveItem('v2_tenant_access_token')
     safeRemoveItem('v2_tenant_refresh_token')
     safeRemoveItem('v2_consumer_api_key')
 
-    setActivePage('HOME')
     setError(null)
     setMessage('Logged out')
     setAuthOpen(false)
     setSignupOpen(false)
+    window.location.assign('/')
   }
 
   async function loginWithApiKey() {
@@ -152,8 +165,8 @@ export function HomePage() {
       if (!key) throw new Error('Enter a consumer API key')
       safeSetItem('v2_consumer_api_key', key)
       setConsumerApiKey(key)
-      setActivePage('CONSUMER')
       setAuthOpen(false)
+      goToDashboard('/consumer')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -174,22 +187,18 @@ export function HomePage() {
       if (resp.role === 'ADMIN') {
         safeSetItem('v2_admin_access_token', resp.accessToken)
         safeSetItem('v2_admin_refresh_token', resp.refreshToken)
-        setActivePage('ADMIN')
-      } else if (resp.role === 'VENDOR') {
-        safeSetItem('v2_vendor_access_token', resp.accessToken)
-        safeSetItem('v2_vendor_refresh_token', resp.refreshToken)
-        safeSetItem('v2_vendor_email', e)
-        safeSetItem('v2_vendor_password', password)
-        setActivePage('VENDOR')
+        setAuthOpen(false)
+        goToDashboard('/admin')
+        return
       } else {
         safeSetItem('v2_tenant_access_token', resp.accessToken)
         safeSetItem('v2_tenant_refresh_token', resp.refreshToken)
         safeSetItem('v2_tenant_email', e)
         safeSetItem('v2_tenant_password', password)
-        setActivePage('TENANT')
+        setAuthOpen(false)
+        goToDashboard('/tenant')
+        return
       }
-
-      setAuthOpen(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -206,19 +215,14 @@ export function HomePage() {
       const e = signupEmail.trim()
       if (!n || !e) throw new Error('Enter name and email')
 
-      if (signupType === 'VENDOR') {
-        await v2VendorRegister({ name: n, email: e, totalTokens: 0 })
-        setMessage('Vendor registered. Check mock email (admin can also view /v2/admin/mock-emails).')
-      } else {
-        await v2TenantRegister({
-          name: n,
-          email: e,
-          accountType: signupTenantAccountType,
-          organizationName: signupTenantAccountType === 'ORGANIZATION' ? signupOrgName.trim() || undefined : undefined,
-          organizationAddress: signupTenantAccountType === 'ORGANIZATION' ? signupOrgAddress.trim() || undefined : undefined,
-        })
-        setMessage('Tenant registered. Check mock email (admin can also view /v2/admin/mock-emails).')
-      }
+      await v2TenantRegister({
+        name: n,
+        email: e,
+        accountType: signupTenantAccountType,
+        organizationName: signupTenantAccountType === 'ORGANIZATION' ? signupOrgName.trim() || undefined : undefined,
+        organizationAddress: signupTenantAccountType === 'ORGANIZATION' ? signupOrgAddress.trim() || undefined : undefined,
+      })
+      setMessage('Tenant registered. Check mock email (admin can also view /v2/admin/mock-emails).')
 
       setSignupOpen(false)
     } catch (e) {
@@ -297,20 +301,19 @@ export function HomePage() {
   }, [slides.length])
 
   function resetToHome() {
-    setActivePage('HOME')
     setError(null)
     setMessage(null)
     setSignupOpen(false)
     setAuthOpen(false)
   }
 
-  function goToDashboard() {
-    // If the user is already logged in, treat the logo like a "go to dashboard" action.
-    // Keep the current role page, but close any auth UI and clear transient messages.
-    setError(null)
-    setMessage(null)
-    setSignupOpen(false)
-    setAuthOpen(false)
+  function goToExistingDashboardOrHome() {
+    const next = detectDashboardPath()
+    if (next) {
+      goToDashboard(next)
+      return
+    }
+    resetToHome()
   }
 
   function openLogin() {
@@ -334,7 +337,7 @@ export function HomePage() {
       <header className={styles.header}>
         <button
           className={styles.logoButton}
-          onClick={isLoggedIn ? goToDashboard : resetToHome}
+          onClick={isLoggedIn ? goToExistingDashboardOrHome : resetToHome}
           aria-label={isLoggedIn ? 'Dashboard' : 'Home'}
           title={isLoggedIn ? 'Dashboard' : 'Home'}
         >
@@ -467,14 +470,6 @@ export function HomePage() {
 
               <div className={styles.formGrid}>
                 <label className={styles.label}>
-                  Account type
-                  <select className={styles.select} value={signupType} onChange={(e) => setSignupType(e.target.value as any)}>
-                    <option value="VENDOR">Vendor</option>
-                    <option value="TENANT">Tenant</option>
-                  </select>
-                </label>
-
-                <label className={styles.label}>
                   Name
                   <input className={styles.input} value={signupName} onChange={(e) => setSignupName(e.target.value)} />
                 </label>
@@ -483,31 +478,27 @@ export function HomePage() {
                   <input className={styles.input} value={signupEmail} onChange={(e) => setSignupEmail(e.target.value)} />
                 </label>
 
-                {signupType === 'TENANT' ? (
+                <label className={styles.label}>
+                  Account Type
+                  <select
+                    className={styles.select}
+                    value={signupTenantAccountType}
+                    onChange={(e) => setSignupTenantAccountType(e.target.value as any)}
+                  >
+                    <option value="INDIVIDUAL">INDIVIDUAL</option>
+                    <option value="ORGANIZATION">ORGANIZATION</option>
+                  </select>
+                </label>
+                {signupTenantAccountType === 'ORGANIZATION' ? (
                   <>
                     <label className={styles.label}>
-                      Account Type
-                      <select
-                        className={styles.select}
-                        value={signupTenantAccountType}
-                        onChange={(e) => setSignupTenantAccountType(e.target.value as any)}
-                      >
-                        <option value="INDIVIDUAL">INDIVIDUAL</option>
-                        <option value="ORGANIZATION">ORGANIZATION</option>
-                      </select>
+                      Organization Name
+                      <input className={styles.input} value={signupOrgName} onChange={(e) => setSignupOrgName(e.target.value)} />
                     </label>
-                    {signupTenantAccountType === 'ORGANIZATION' ? (
-                      <>
-                        <label className={styles.label}>
-                          Organization Name
-                          <input className={styles.input} value={signupOrgName} onChange={(e) => setSignupOrgName(e.target.value)} />
-                        </label>
-                        <label className={styles.label}>
-                          Organization Address
-                          <input className={styles.input} value={signupOrgAddress} onChange={(e) => setSignupOrgAddress(e.target.value)} />
-                        </label>
-                      </>
-                    ) : null}
+                    <label className={styles.label}>
+                      Organization Address
+                      <input className={styles.input} value={signupOrgAddress} onChange={(e) => setSignupOrgAddress(e.target.value)} />
+                    </label>
                   </>
                 ) : null}
 
@@ -557,27 +548,6 @@ export function HomePage() {
                 <div className={styles.illustrationWrap}>{slide.render()}</div>
               </section>
             ) : null}
-          </div>
-        ) : null}
-
-        {activePage === 'ADMIN' ? (
-          <div className={styles.panelWrap}>
-            <AdminPanelPage />
-          </div>
-        ) : null}
-        {activePage === 'VENDOR' ? (
-          <div className={styles.panelWrap}>
-            <VendorPanelPage />
-          </div>
-        ) : null}
-        {activePage === 'TENANT' ? (
-          <div className={styles.panelWrap}>
-            <TenantPanelPage />
-          </div>
-        ) : null}
-        {activePage === 'CONSUMER' ? (
-          <div className={styles.panelWrap}>
-            <ConsumerPanelPage />
           </div>
         ) : null}
 

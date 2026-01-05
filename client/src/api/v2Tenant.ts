@@ -33,6 +33,19 @@ export type V2TenantListSubscriptionsResponse = {
   subscriptions: V2TenantSubscription[]
 }
 
+export type V2TenantConsumer = {
+  id: string
+  name: string
+  email: string | null
+  apiKey: string
+  status: 'ACTIVE' | 'DISABLED'
+  createdAt?: string
+  tokensGranted: number
+  tokensRemaining: number
+  validTill: string
+  subscriptionStatus: 'ACTIVE' | 'DISABLED'
+}
+
 export type V2TenantAgent = {
   id: string
   name: string
@@ -94,6 +107,10 @@ export type V2TenantUsageHistoryItem = {
   dataType: 'TEXT' | 'AUDIO'
   prompt: string | null
   responseText: string | null
+  vendorHttpStatus?: number | null
+  latencyMs?: number | null
+  errorCode?: string | null
+  errorMessage?: string | null
   tokensUsed: number
   incurredCost: string
   incurredCostUnit: 'USD' | 'EUR'
@@ -116,6 +133,12 @@ export async function v2TenantGetSubscription(params: {
 
 export async function v2TenantListSubscriptions(params: { accessToken: string }): Promise<V2TenantListSubscriptionsResponse> {
   return apiFetch<V2TenantListSubscriptionsResponse>('/v2/tenant/subscriptions', {
+    headers: { authorization: `Bearer ${params.accessToken}` },
+  })
+}
+
+export async function v2TenantListConsumers(params: { accessToken: string }): Promise<{ consumers: V2TenantConsumer[] }> {
+  return apiFetch<{ consumers: V2TenantConsumer[] }>('/v2/tenant/consumers', {
     headers: { authorization: `Bearer ${params.accessToken}` },
   })
 }
@@ -160,6 +183,44 @@ export async function v2TenantCreateConsumer(params: {
       name: params.name,
       email: params.email,
       tokensGranted: params.tokensGranted,
+    },
+  })
+}
+
+export async function v2TenantUpdateAgent(params: {
+  accessToken: string
+  agentId: string
+  name?: string
+  agentType?: V2TenantAgent['agentType']
+  systemPrompt?: string
+  subscriptionApiKeys?: string[]
+}): Promise<{ agent: V2TenantAgent }> {
+  return apiFetch<{ agent: V2TenantAgent }>(`/v2/tenant/agents/${encodeURIComponent(params.agentId)}`, {
+    method: 'PATCH',
+    headers: { authorization: `Bearer ${params.accessToken}` },
+    body: {
+      ...(params.name != null ? { name: params.name } : {}),
+      ...(params.agentType != null ? { agentType: params.agentType } : {}),
+      ...(params.systemPrompt != null ? { systemPrompt: params.systemPrompt } : {}),
+      ...(params.subscriptionApiKeys != null ? { subscriptionApiKeys: params.subscriptionApiKeys } : {}),
+    },
+  })
+}
+
+export async function v2TenantUpdateConsumer(params: {
+  accessToken: string
+  consumerId: string
+  name?: string
+  email?: string
+  tokensGranted?: number
+}): Promise<{ consumer: V2TenantConsumer }> {
+  return apiFetch<{ consumer: V2TenantConsumer }>(`/v2/tenant/consumers/${encodeURIComponent(params.consumerId)}`, {
+    method: 'PATCH',
+    headers: { authorization: `Bearer ${params.accessToken}` },
+    body: {
+      ...(params.name != null ? { name: params.name } : {}),
+      ...(params.email != null ? { email: params.email } : {}),
+      ...(params.tokensGranted != null ? { tokensGranted: params.tokensGranted } : {}),
     },
   })
 }

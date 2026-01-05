@@ -51,6 +51,39 @@ export type V2TenantLite = {
   createdAt: string
 }
 
+export type V2VendorConsumerLite = {
+  id: string
+  name: string
+  email: string | null
+}
+
+export type V2VendorAgentLite = {
+  id: string
+  name: string
+  agentType: 'CHATBOT' | 'VOICEBOT' | 'CHAT_VOICE_BOT'
+  tenant?: { id: string; name: string }
+}
+
+export type V2VendorUsageHistoryItem = {
+  id: string
+  createdAt: string
+  status: string
+  tenant: { id: string; name: string; email: string | null }
+  consumer: { id: string; name: string; email: string | null }
+  agent: { id: string; name: string; agentType: string }
+  dataType: 'TEXT' | 'AUDIO'
+  prompt: string
+  responseText: string | null
+  vendorHttpStatus?: number | null
+  latencyMs?: number | null
+  errorCode?: string | null
+  errorMessage?: string | null
+  tokensUsed: number
+  incurredCost: string
+  incurredCostUnit: 'USD' | 'EUR'
+  audio: null | { s3Key: string | null; playbackUrl: string | null }
+}
+
 export async function v2VendorGetMe(params: { accessToken: string }): Promise<{ vendor: V2VendorMe | null }> {
   return apiFetch<{ vendor: V2VendorMe | null }>('/v2/vendor/me', {
     headers: { authorization: `Bearer ${params.accessToken}` },
@@ -124,6 +157,43 @@ export async function v2VendorUpdatePlan(params: {
 
 export async function v2VendorListTenants(params: { accessToken: string }): Promise<{ tenants: V2TenantLite[] }> {
   return apiFetch<{ tenants: V2TenantLite[] }>('/v2/vendor/tenants', {
+    headers: { authorization: `Bearer ${params.accessToken}` },
+  })
+}
+
+export async function v2VendorListConsumers(params: { accessToken: string }): Promise<{ consumers: V2VendorConsumerLite[] }> {
+  return apiFetch<{ consumers: V2VendorConsumerLite[] }>('/v2/vendor/consumers', {
+    headers: { authorization: `Bearer ${params.accessToken}` },
+  })
+}
+
+export async function v2VendorListAgents(params: { accessToken: string }): Promise<{ agents: V2VendorAgentLite[] }> {
+  return apiFetch<{ agents: V2VendorAgentLite[] }>('/v2/vendor/agents', {
+    headers: { authorization: `Bearer ${params.accessToken}` },
+  })
+}
+
+export async function v2VendorListUsageHistory(params: {
+  accessToken: string
+  limit?: number
+  cursor?: string | null
+  from?: string
+  to?: string
+  tenantIds?: string[]
+  consumerIds?: string[]
+  agentIds?: string[]
+}): Promise<{ items: V2VendorUsageHistoryItem[]; nextCursor: string | null }> {
+  const qs = new URLSearchParams()
+  if (params.limit) qs.set('limit', String(params.limit))
+  if (params.cursor) qs.set('cursor', params.cursor)
+  if (params.from) qs.set('from', params.from)
+  if (params.to) qs.set('to', params.to)
+  if (params.tenantIds?.length) qs.set('tenantIds', params.tenantIds.join(','))
+  if (params.consumerIds?.length) qs.set('consumerIds', params.consumerIds.join(','))
+  if (params.agentIds?.length) qs.set('agentIds', params.agentIds.join(','))
+
+  const url = `/v2/vendor/usage${qs.toString() ? `?${qs.toString()}` : ''}`
+  return apiFetch<{ items: V2VendorUsageHistoryItem[]; nextCursor: string | null }>(url, {
     headers: { authorization: `Bearer ${params.accessToken}` },
   })
 }

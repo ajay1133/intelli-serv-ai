@@ -3,24 +3,28 @@ import { z } from 'zod'
 import { prisma } from '../db.js'
 import { HttpError } from '../lib/httpErrors.js'
 
-const providerSchema = z.enum(['vendorA', 'vendorB'])
-
 const agentCreateSchema = z.object({
   name: z.string().min(1),
-  primaryProvider: providerSchema,
-  fallbackProvider: providerSchema.optional().nullable(),
   systemPrompt: z.string().min(1),
-  enabledTools: z.array(z.string()).optional().default([]),
+  accessKeyId: z.string().min(1),
+  mcpServerIds: z.array(z.string().min(1)).optional().default([]),
 })
 
-const agentUpdateSchema = agentCreateSchema.partial().extend({
+const agentUpdateSchema = z.object({
   name: z.string().min(1).optional(),
+  systemPrompt: z.string().min(1).optional(),
+  accessKeyId: z.string().min(1).optional(),
+  mcpServerIds: z.array(z.string().min(1)).optional(),
 })
 
 export async function listAgents(req: Request, res: Response) {
   const tenantId = req.tenant!.tenantId
   const agents = await prisma.agent.findMany({
     where: { tenantId },
+    include: {
+      accessKey: { include: { vendor: true } },
+      mcpServers: { include: { mcpServer: true }, orderBy: { createdAt: 'asc' } },
+    },
     orderBy: { createdAt: 'asc' },
   })
   res.json({ agents })
@@ -31,14 +35,36 @@ export async function createAgent(req: Request, res: Response, next: NextFunctio
     const tenantId = req.tenant!.tenantId
     const body = agentCreateSchema.parse(req.body)
 
+    const accessKey = await prisma.tenantAccessKey.findFirst({
+      where: { id: body.accessKeyId, tenantId, status: 'ACTIVE' },
+    })
+    if (!accessKey) throw new HttpError(400, 'INVALID_ACCESS_KEY', 'Invalid access key')
+
+    if (body.mcpServerIds.length) {
+      const count = await prisma.mcpServer.count({
+        where: {
+          id: { in: body.mcpServerIds },
+          status: 'ACTIVE',
+          OR: [{ tenantId: null }, { tenantId }],
+        },
+      })
+      if (count !== body.mcpServerIds.length) throw new HttpError(400, 'INVALID_MCP_SERVER', 'Invalid MCP server')
+    }
+
     const created = await prisma.agent.create({
       data: {
         tenantId,
         name: body.name,
-        primaryProvider: body.primaryProvider,
-        fallbackProvider: body.fallbackProvider ?? null,
         systemPrompt: body.systemPrompt,
-        enabledTools: body.enabledTools ?? [],
+        accessKeyId: body.accessKeyId,
+        mcpServers: {
+          create: body.mcpServerIds.map((mcpServerId) => ({ mcpServerId })),
+        },
+        status: 'ACTIVE',
+      },
+      include: {
+        accessKey: { include: { vendor: true } },
+        mcpServers: { include: { mcpServer: true }, orderBy: { createdAt: 'asc' } },
       },
     })
 
@@ -63,14 +89,40 @@ export async function updateAgent(req: Request, res: Response, next: NextFunctio
       throw new HttpError(404, 'NOT_FOUND', 'Agent not found')
     }
 
+    if (body.accessKeyId) {
+      const accessKey = await prisma.tenantAccessKey.findFirst({
+        where: { id: body.accessKeyId, tenantId, status: 'ACTIVE' },
+      })
+      if (!accessKey) throw new HttpError(400, 'INVALID_ACCESS_KEY', 'Invalid access key')
+    }
+
+    if (body.mcpServerIds) {
+      const count = await prisma.mcpServer.count({
+        where: {
+          id: { in: body.mcpServerIds },
+          status: 'ACTIVE',
+          OR: [{ tenantId: null }, { tenantId }],
+        },
+      })
+      if (count !== body.mcpServerIds.length) throw new HttpError(400, 'INVALID_MCP_SERVER', 'Invalid MCP server')
+    }
+
     const updated = await prisma.agent.update({
       where: { id: existing.id },
       data: {
         name: body.name ?? undefined,
-        primaryProvider: body.primaryProvider ?? undefined,
-        fallbackProvider: body.fallbackProvider === undefined ? undefined : body.fallbackProvider,
         systemPrompt: body.systemPrompt ?? undefined,
-        enabledTools: body.enabledTools ?? undefined,
+        accessKeyId: body.accessKeyId ?? undefined,
+        mcpServers: body.mcpServerIds
+          ? {
+              deleteMany: {},
+              create: body.mcpServerIds.map((mcpServerId) => ({ mcpServerId })),
+            }
+          : undefined,
+      },
+      include: {
+        accessKey: { include: { vendor: true } },
+        mcpServers: { include: { mcpServer: true }, orderBy: { createdAt: 'asc' } },
       },
     })
 

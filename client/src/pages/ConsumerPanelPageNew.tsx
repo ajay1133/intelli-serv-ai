@@ -2,9 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AppBar,
+  Alert,
   Autocomplete,
   Box,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Paper,
   Tab,
   Tabs,
@@ -14,6 +19,7 @@ import {
 } from '@mui/material'
 import { DataGrid, type GridColDef } from '@mui/x-data-grid'
 import RefreshIcon from '@mui/icons-material/Refresh'
+import EditIcon from '@mui/icons-material/Edit'
 import UploadFileIcon from '@mui/icons-material/UploadFile'
 import {
   v2ConsumerEnqueueRequest,
@@ -72,8 +78,8 @@ export function ConsumerPanelPageNew() {
 
   const [tab, setTab] = useState<ConsumerTabKey>('try')
 
-  const [tenantApiKey, setTenantApiKey] = useState('')
-  const [consumerApiKey, setConsumerApiKey] = useState('')
+  const [tenantApiKey, setTenantApiKey] = useState(() => safeGetItem(STORAGE_TENANT_SUB_KEY) ?? '')
+  const [consumerApiKey, setConsumerApiKey] = useState(() => safeGetItem(STORAGE_CONSUMER_KEY) ?? '')
 
   const [agents, setAgents] = useState<V2ConsumerAgent[]>([])
   const [agentsLoading, setAgentsLoading] = useState(false)
@@ -105,7 +111,7 @@ export function ConsumerPanelPageNew() {
   const [failuresByTenantApiKey, setFailuresByTenantApiKey] = useState<Record<string, number>>({})
   const failureRecordedForRequestIdRef = useRef<string | null>(null)
 
-  const [usageFrom, setUsageFrom] = useState('')
+  const [usageFrom, setUsageFrom] = useState(() => toLocalDatetimeValue(new Date(Date.now() - 24 * 60 * 60 * 1000)))
   const [usageTo, setUsageTo] = useState(() => toLocalDatetimeValue(new Date()))
   const [usageAgents, setUsageAgents] = useState<SelectOption[]>([])
   const [usageItems, setUsageItems] = useState<V2ConsumerUsageHistoryItem[]>([])
@@ -114,14 +120,11 @@ export function ConsumerPanelPageNew() {
 
   const [error, setError] = useState<string | null>(null)
 
-  const loggedIn = tenantApiKey.trim().length > 0 && consumerApiKey.trim().length > 0
+  const [editKeysOpen, setEditKeysOpen] = useState(false)
+  const [editTenantApiKey, setEditTenantApiKey] = useState('')
+  const [editConsumerApiKey, setEditConsumerApiKey] = useState('')
 
-  useEffect(() => {
-    const savedTenant = safeGetItem(STORAGE_TENANT_SUB_KEY)
-    const savedConsumer = safeGetItem(STORAGE_CONSUMER_KEY)
-    if (savedTenant) setTenantApiKey(savedTenant)
-    if (savedConsumer) setConsumerApiKey(savedConsumer)
-  }, [])
+  const loggedIn = tenantApiKey.trim().length > 0 && consumerApiKey.trim().length > 0
 
   async function loadAgents() {
     if (!tenantApiKey || !consumerApiKey) return
@@ -228,6 +231,34 @@ export function ConsumerPanelPageNew() {
     setTenantApiKey(t)
     setConsumerApiKey(c)
     setError(null)
+  }
+
+  function openEditKeys() {
+    setEditTenantApiKey(tenantApiKey)
+    setEditConsumerApiKey(consumerApiKey)
+    setEditKeysOpen(true)
+  }
+
+  function saveEditedKeys() {
+    const t = editTenantApiKey.trim()
+    const c = editConsumerApiKey.trim()
+    if (!t || !c) return
+    safeSetItem(STORAGE_TENANT_SUB_KEY, t)
+    safeSetItem(STORAGE_CONSUMER_KEY, c)
+    setTenantApiKey(t)
+    setConsumerApiKey(c)
+    setEditKeysOpen(false)
+    setError(null)
+    setAgents([])
+    setSelectedAgentId('')
+    setUsageItems([])
+    setUsageNextCursor(null)
+    setRequestId(null)
+    setStatus(null)
+    setResultText(null)
+    setResultTokens(null)
+    setResultCost(null)
+    setResultCostUnit(null)
   }
 
   function cleanupRecordingTimers() {
@@ -468,11 +499,16 @@ export function ConsumerPanelPageNew() {
       { field: 'status', headerName: 'Status', width: 110 },
       { field: 'vendor', headerName: 'Vendor', width: 180, valueGetter: (_v, row) => row.vendor?.name ?? '' },
       { field: 'agent', headerName: 'Agent', width: 180, valueGetter: (_v, row) => row.agent?.name ?? '' },
+      { field: 'vendorHttpStatus', headerName: 'HTTP', width: 90 },
+      { field: 'latencyMs', headerName: 'Latency (ms)', width: 120 },
+      { field: 'errorCode', headerName: 'Error code', width: 140 },
+      { field: 'errorMessage', headerName: 'Error message', width: 200 },
       { field: 'dataType', headerName: 'Type', width: 110 },
       { field: 'tokensUsed', headerName: 'Tokens', width: 110 },
       { field: 'incurredCost', headerName: 'Cost', width: 110 },
       { field: 'incurredCostUnit', headerName: 'Unit', width: 90 },
       { field: 'prompt', headerName: 'Prompt', flex: 1, minWidth: 260 },
+      { field: 'responseText', headerName: 'Response', flex: 2, minWidth: 260 },
       {
         field: 'audio',
         headerName: 'Audio',
@@ -539,9 +575,7 @@ export function ConsumerPanelPageNew() {
                 </div>
 
                 {error ? (
-                  <Typography variant="body2" color="error">
-                    {error}
-                  </Typography>
+                  <Alert severity="error">{error}</Alert>
                 ) : null}
               </div>
             </div>
@@ -576,19 +610,44 @@ export function ConsumerPanelPageNew() {
                 <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => void loadAgents()} disabled={agentsLoading}>
                   Refresh agents
                 </Button>
+                <Button variant="outlined" startIcon={<EditIcon />} onClick={openEditKeys}>
+                  Edit keys
+                </Button>
               </Box>
             </Box>
 
             {error ? (
-              <Typography variant="body2" color="error" sx={{ mb: 2 }}>
+              <Alert severity="error" sx={{ mb: 2 }}>
                 {error}
-              </Typography>
+              </Alert>
             ) : null}
 
             <Tabs value={tab} onChange={(_e, v) => setTab(v)}>
               <Tab value="try" label="Try" />
               <Tab value="transactions" label="Transactions" />
             </Tabs>
+
+            <Dialog open={editKeysOpen} onClose={() => setEditKeysOpen(false)} maxWidth="sm" fullWidth>
+              <DialogTitle>Edit Keys</DialogTitle>
+              <DialogContent sx={{ display: 'grid', gap: 2, pt: 2 }}>
+                <TextField
+                  label="Tenant subscription API key (x-tenant-api-key)"
+                  value={editTenantApiKey}
+                  onChange={(e) => setEditTenantApiKey(e.target.value)}
+                />
+                <TextField
+                  label="Consumer API key (x-consumer-api-key)"
+                  value={editConsumerApiKey}
+                  onChange={(e) => setEditConsumerApiKey(e.target.value)}
+                />
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setEditKeysOpen(false)}>Cancel</Button>
+                <Button variant="contained" onClick={saveEditedKeys} disabled={!editTenantApiKey.trim() || !editConsumerApiKey.trim()}>
+                  Save
+                </Button>
+              </DialogActions>
+            </Dialog>
 
             <div className={styles.toolbarSpacer} />
 

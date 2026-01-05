@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AppBar,
+  Alert,
   Autocomplete,
   Box,
   Button,
@@ -20,6 +21,7 @@ import { DataGrid, type GridColDef } from '@mui/x-data-grid'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import AddIcon from '@mui/icons-material/Add'
 import DeleteIcon from '@mui/icons-material/Delete'
+import EditIcon from '@mui/icons-material/Edit'
 import { v2TenantLogin } from '../api/v2Auth'
 import {
   v2TenantCreateAgent,
@@ -29,13 +31,15 @@ import {
   v2TenantGetBilling,
   v2TenantGetBillingOptions,
   v2TenantListAgents,
-  v2TenantListSubscriptions,
+  v2TenantListConsumers,
   v2TenantListUsageHistory,
   v2TenantOverview,
+  v2TenantUpdateAgent,
+  v2TenantUpdateConsumer,
   type V2TenantAgent,
   type V2TenantBilling,
   type V2TenantBillingOptions,
-  type V2TenantSubscription,
+  type V2TenantConsumer,
   type V2TenantUsageHistoryItem,
 } from '../api/v2Tenant'
 import styles from './TenantPanelPage.module.scss'
@@ -150,14 +154,14 @@ export function TenantPanelPageNew() {
 
   const [email, setEmail] = useState('tenant1@example.com')
   const [password, setPassword] = useState('TempPassword123!')
-  const [accessToken, setAccessToken] = useState('')
+  const [accessToken, setAccessToken] = useState(() => safeGetItem(STORAGE_TENANT_ACCESS) ?? '')
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const [overview, setOverview] = useState<null | { counts: Record<string, number> }>(null)
-  const [subscriptions, setSubscriptions] = useState<V2TenantSubscription[]>([])
   const [agents, setAgents] = useState<V2TenantAgent[]>([])
+  const [consumers, setConsumers] = useState<V2TenantConsumer[]>([])
   const [billingOptions, setBillingOptions] = useState<V2TenantBillingOptions | null>(null)
 
   const [createAgentOpen, setCreateAgentOpen] = useState(false)
@@ -171,28 +175,34 @@ export function TenantPanelPageNew() {
   const [consumerEmail, setConsumerEmail] = useState('')
   const [consumerTokensGranted, setConsumerTokensGranted] = useState<number>(10000)
 
+  const [editAgentOpen, setEditAgentOpen] = useState(false)
+  const [editAgentId, setEditAgentId] = useState('')
+  const [editAgentName, setEditAgentName] = useState('')
+  const [editAgentType, setEditAgentType] = useState<V2TenantAgent['agentType']>('CHATBOT')
+  const [editAgentSystemPrompt, setEditAgentSystemPrompt] = useState('')
+  const [editAgentSubscriptionApiKeysCsv, setEditAgentSubscriptionApiKeysCsv] = useState('')
+
+  const [editConsumerOpen, setEditConsumerOpen] = useState(false)
+  const [editConsumerId, setEditConsumerId] = useState('')
+  const [editConsumerName, setEditConsumerName] = useState('')
+  const [editConsumerEmail, setEditConsumerEmail] = useState('')
+  const [editConsumerTokensGranted, setEditConsumerTokensGranted] = useState('')
+
   const [usageItems, setUsageItems] = useState<V2TenantUsageHistoryItem[]>([])
   const [usageNextCursor, setUsageNextCursor] = useState<string | null>(null)
   const [usageLoading, setUsageLoading] = useState(false)
-  const [usageFrom, setUsageFrom] = useState('')
+  const [usageFrom, setUsageFrom] = useState(() => toLocalDatetimeValue(new Date(Date.now() - 24 * 60 * 60 * 1000)))
   const [usageTo, setUsageTo] = useState(() => toLocalDatetimeValue(new Date()))
   const [usageVendors, setUsageVendors] = useState<SelectOption[]>([])
   const [usageAgents, setUsageAgents] = useState<SelectOption[]>([])
   const [usageConsumers, setUsageConsumers] = useState<SelectOption[]>([])
 
-  const [billingFrom, setBillingFrom] = useState('')
+  const [billingFrom, setBillingFrom] = useState(() => toLocalDatetimeValue(new Date(Date.now() - 24 * 60 * 60 * 1000)))
   const [billingTo, setBillingTo] = useState(() => toLocalDatetimeValue(new Date()))
   const [billingVendors, setBillingVendors] = useState<SelectOption[]>([])
   const [billingAgents, setBillingAgents] = useState<SelectOption[]>([])
   const [billingConsumers, setBillingConsumers] = useState<SelectOption[]>([])
   const [billingResult, setBillingResult] = useState<V2TenantBilling | null>(null)
-
-  useEffect(() => {
-    const savedAccess = safeGetItem(STORAGE_TENANT_ACCESS)
-    const savedRefresh = safeGetItem(STORAGE_TENANT_REFRESH)
-    if (savedAccess) setAccessToken(savedAccess)
-    if (savedRefresh) safeSetItem(STORAGE_TENANT_REFRESH, savedRefresh)
-  }, [])
 
   async function login() {
     setError(null)
@@ -220,18 +230,6 @@ export function TenantPanelPageNew() {
     }
   }
 
-  async function loadSubscriptions() {
-    if (!accessToken) return
-    setError(null)
-    try {
-      const resp = await v2TenantListSubscriptions({ accessToken })
-      setSubscriptions(resp.subscriptions)
-    } catch (e) {
-      setSubscriptions([])
-      setError(e instanceof Error ? e.message : String(e))
-    }
-  }
-
   async function loadAgents() {
     if (!accessToken) return
     setError(null)
@@ -240,6 +238,18 @@ export function TenantPanelPageNew() {
       setAgents(resp.agents)
     } catch (e) {
       setAgents([])
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function loadConsumers() {
+    if (!accessToken) return
+    setError(null)
+    try {
+      const resp = await v2TenantListConsumers({ accessToken })
+      setConsumers(resp.consumers)
+    } catch (e) {
+      setConsumers([])
       setError(e instanceof Error ? e.message : String(e))
     }
   }
@@ -257,7 +267,7 @@ export function TenantPanelPageNew() {
   }
 
   async function refreshAll() {
-    await Promise.all([loadOverview(), loadBillingOptions(), loadAgents(), loadSubscriptions()])
+    await Promise.all([loadOverview(), loadBillingOptions(), loadAgents(), loadConsumers()])
   }
 
   useEffect(() => {
@@ -300,71 +310,113 @@ export function TenantPanelPageNew() {
       {
         field: 'actions',
         headerName: 'Actions',
-        width: 140,
+        width: 220,
         sortable: false,
         filterable: false,
         renderCell: (p) => (
-          <Button
-            size="small"
-            color="error"
-            startIcon={<DeleteIcon />}
-            onClick={async () => {
-              if (!accessToken) return
-              const ok = window.confirm(`Disable agent "${p.row.name}"?`)
-              if (!ok) return
-              setError(null)
-              try {
-                await v2TenantDeleteAgent({ accessToken, agentId: p.row.id })
-                await loadAgents()
-              } catch (e) {
-                setError(e instanceof Error ? e.message : String(e))
-              }
-            }}
-          >
-            Disable
-          </Button>
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button
+              size="small"
+              startIcon={<EditIcon />}
+              onClick={() => {
+                setEditAgentId(p.row.id)
+                setEditAgentName(p.row.name)
+                setEditAgentType(p.row.agentType)
+                setEditAgentSystemPrompt(p.row.systemPrompt)
+                const keys = (p.row as any).subscriptionKeys?.map((k: any) => k.subscription?.apiKey).filter(Boolean) ?? []
+                setEditAgentSubscriptionApiKeysCsv(keys.join(', '))
+                setEditAgentOpen(true)
+              }}
+            >
+              Edit
+            </Button>
+            <Button
+              size="small"
+              color="error"
+              startIcon={<DeleteIcon />}
+              onClick={async () => {
+                if (!accessToken) return
+                const ok = window.confirm(`Disable agent "${p.row.name}"?`)
+                if (!ok) return
+                setError(null)
+                try {
+                  await v2TenantDeleteAgent({ accessToken, agentId: p.row.id })
+                  await loadAgents()
+                  await loadBillingOptions()
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e))
+                }
+              }}
+            >
+              Disable
+            </Button>
+          </Box>
         ),
       },
     ],
     [accessToken],
   )
 
-  const consumerRows = useMemo(() => {
-    const raw = billingOptions?.consumers ?? []
-    return raw.map((c) => ({ id: c.id, name: c.name, email: c.email, status: c.status }))
-  }, [billingOptions])
-
-  const consumersColumns = useMemo<GridColDef<any>[]>(
+  const consumersColumns = useMemo<GridColDef<V2TenantConsumer>[]>(
     () => [
       { field: 'name', headerName: 'Name', flex: 1, minWidth: 180 },
       { field: 'email', headerName: 'Email', flex: 1, minWidth: 220 },
+      { field: 'apiKey', headerName: 'Consumer API Key', flex: 1, minWidth: 240 },
+      { field: 'tokensGranted', headerName: 'Tokens granted', width: 140, type: 'number' },
+      { field: 'tokensRemaining', headerName: 'Tokens remaining', width: 150, type: 'number' },
+      {
+        field: 'validTill',
+        headerName: 'Valid till',
+        width: 180,
+        valueGetter: (_v, row) => row.validTill,
+        renderCell: (p) => {
+          const d = p.value ? new Date(String(p.value)) : null
+          return <>{d && Number.isFinite(d.getTime()) ? d.toLocaleString() : ''}</>
+        },
+      },
       { field: 'status', headerName: 'Status', width: 120 },
       {
         field: 'actions',
         headerName: 'Actions',
-        width: 140,
+        width: 260,
         sortable: false,
         filterable: false,
         renderCell: (p) => (
-          <Button
-            size="small"
-            color="error"
-            startIcon={<DeleteIcon />}
-            onClick={async () => {
-              if (!accessToken) return
-              const ok = window.confirm(`Disable consumer "${p.row.name}"?`)
-              if (!ok) return
-              setError(null)
-              try {
-                await v2TenantDeleteConsumer({ accessToken, consumerId: p.row.id })
-                await loadBillingOptions()
-              } catch (e) {
-                setError(e instanceof Error ? e.message : String(e))
-              }
-            }}
-          >
-            Disable
-          </Button>
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button
+              size="small"
+              startIcon={<EditIcon />}
+              onClick={() => {
+                setEditConsumerId(p.row.id)
+                setEditConsumerName(p.row.name)
+                setEditConsumerEmail(p.row.email ?? '')
+                setEditConsumerTokensGranted(String(p.row.tokensGranted ?? ''))
+                setEditConsumerOpen(true)
+              }}
+            >
+              Edit
+            </Button>
+            <Button
+              size="small"
+              color="error"
+              startIcon={<DeleteIcon />}
+              onClick={async () => {
+                if (!accessToken) return
+                const ok = window.confirm(`Disable consumer "${p.row.name}"?`)
+                if (!ok) return
+                setError(null)
+                try {
+                  await v2TenantDeleteConsumer({ accessToken, consumerId: p.row.id })
+                  await loadConsumers()
+                  await loadBillingOptions()
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e))
+                }
+              }}
+            >
+              Disable
+            </Button>
+          </Box>
         ),
       },
     ],
@@ -402,11 +454,16 @@ export function TenantPanelPageNew() {
         width: 200,
         valueGetter: (_v, row) => row.consumer?.name ?? '',
       },
+      { field: 'vendorHttpStatus', headerName: 'HTTP', width: 90 },
+      { field: 'latencyMs', headerName: 'Latency (ms)', width: 120 },
+      { field: 'errorCode', headerName: 'Error code', width: 140 },
+      { field: 'errorMessage', headerName: 'Error message', width: 200 },
       { field: 'dataType', headerName: 'Type', width: 110 },
       { field: 'tokensUsed', headerName: 'Tokens', width: 110 },
       { field: 'incurredCost', headerName: 'Cost', width: 110 },
       { field: 'incurredCostUnit', headerName: 'Unit', width: 90 },
       { field: 'prompt', headerName: 'Prompt', flex: 1, minWidth: 260 },
+      { field: 'responseText', headerName: 'Response', flex: 2, minWidth: 260 },
     ],
     [],
   )
@@ -416,7 +473,11 @@ export function TenantPanelPageNew() {
     setError(null)
     setBusy(true)
     try {
-      const keys = agentSubscriptionApiKeysCsv.trim() ? parseCsv(agentSubscriptionApiKeysCsv) : undefined
+      const keys = agentSubscriptionApiKeysCsv.trim() ? parseCsv(agentSubscriptionApiKeysCsv) : []
+      if (keys.length === 0) {
+        setError('At least one subscription API key is required.')
+        return
+      }
       await v2TenantCreateAgent({
         accessToken,
         name: agentName,
@@ -545,9 +606,7 @@ export function TenantPanelPageNew() {
                 </Typography>
               </Box>
               {error ? (
-                <Typography variant="body2" color="error">
-                  {error}
-                </Typography>
+                <Alert severity="error">{error}</Alert>
               ) : null}
             </Box>
           </Paper>
@@ -589,9 +648,9 @@ export function TenantPanelPageNew() {
           </Box>
 
           {error ? (
-            <Typography variant="body2" color="error" sx={{ mb: 2 }}>
+            <Alert severity="error" sx={{ mb: 2 }}>
               {error}
-            </Typography>
+            </Alert>
           ) : null}
 
           <Tabs value={tab} onChange={(_e, v) => setTab(v)}>
@@ -614,26 +673,6 @@ export function TenantPanelPageNew() {
                 <Typography variant="body2">Agents: {overview?.counts?.agents ?? 0}</Typography>
                 <Typography variant="body2">Consumers: {overview?.counts?.consumers ?? 0}</Typography>
                 <Typography variant="body2">Transactions: {overview?.counts?.transactions ?? 0}</Typography>
-              </Paper>
-
-              <Paper className={styles.gridItem6} sx={{ p: 2 }}>
-                <Typography variant="h6">Subscriptions</Typography>
-                {subscriptions.length ? (
-                  <Box sx={{ mt: 1, display: 'grid', gap: 0.75 }}>
-                    {subscriptions.map((s) => (
-                      <Box key={s.id} sx={{ display: 'grid', gap: 0.25 }}>
-                        <Typography variant="body2">Vendor: {s.vendor.name}</Typography>
-                        <Typography variant="body2" sx={{ opacity: 0.85 }}>
-                          Tokens remaining: {s.tokensRemaining} • Valid till: {new Date(s.validTill).toLocaleString()}
-                        </Typography>
-                      </Box>
-                    ))}
-                  </Box>
-                ) : (
-                  <Typography variant="body2" sx={{ mt: 1, opacity: 0.75 }}>
-                    No active subscriptions found.
-                  </Typography>
-                )}
               </Paper>
             </Box>
           ) : null}
@@ -683,7 +722,7 @@ export function TenantPanelPageNew() {
               </Box>
 
               <div className={styles.tableWrap}>
-                <DataGrid rows={consumerRows} columns={consumersColumns} disableRowSelectionOnClick />
+                <DataGrid rows={consumers} columns={consumersColumns} getRowId={(r) => r.id} disableRowSelectionOnClick />
               </div>
             </>
           ) : null}
@@ -875,8 +914,76 @@ export function TenantPanelPageNew() {
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setCreateAgentOpen(false)}>Cancel</Button>
-              <Button variant="contained" onClick={() => void runCreateAgent()} disabled={busy || !agentName.trim()}>
+              <Button
+                variant="contained"
+                onClick={() => void runCreateAgent()}
+                disabled={busy || !agentName.trim() || !agentSubscriptionApiKeysCsv.trim()}
+              >
                 Create
+              </Button>
+            </DialogActions>
+          </Dialog>
+
+          <Dialog open={editAgentOpen} onClose={() => setEditAgentOpen(false)} maxWidth="sm" fullWidth>
+            <DialogTitle>Edit Agent</DialogTitle>
+            <DialogContent sx={{ display: 'grid', gap: 2, pt: 2 }}>
+              <TextField label="Name" value={editAgentName} onChange={(e) => setEditAgentName(e.target.value)} />
+              <TextField
+                label="Agent type"
+                value={editAgentType}
+                onChange={(e) => setEditAgentType(e.target.value as any)}
+                helperText="CHATBOT | VOICEBOT | CHAT_VOICE_BOT"
+              />
+              <TextField
+                label="System prompt"
+                value={editAgentSystemPrompt}
+                onChange={(e) => setEditAgentSystemPrompt(e.target.value)}
+                multiline
+                minRows={3}
+              />
+              <TextField
+                label="Subscription API keys (comma separated, required)"
+                value={editAgentSubscriptionApiKeysCsv}
+                onChange={(e) => setEditAgentSubscriptionApiKeysCsv(e.target.value)}
+                placeholder="tenant_sub_key_..."
+              />
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setEditAgentOpen(false)} disabled={busy}>
+                Cancel
+              </Button>
+              <Button
+                variant="contained"
+                onClick={async () => {
+                  if (!accessToken || !editAgentId) return
+                  setError(null)
+                  setBusy(true)
+                  try {
+                    const keys = editAgentSubscriptionApiKeysCsv.trim() ? parseCsv(editAgentSubscriptionApiKeysCsv) : []
+                    if (keys.length === 0) {
+                      setError('At least one subscription API key is required.')
+                      return
+                    }
+                    await v2TenantUpdateAgent({
+                      accessToken,
+                      agentId: editAgentId,
+                      name: editAgentName.trim(),
+                      agentType: editAgentType,
+                      systemPrompt: editAgentSystemPrompt,
+                      subscriptionApiKeys: keys,
+                    })
+                    setEditAgentOpen(false)
+                    await loadAgents()
+                    await loadBillingOptions()
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : String(e))
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+                disabled={busy || !editAgentName.trim() || !editAgentId || !editAgentSubscriptionApiKeysCsv.trim()}
+              >
+                Save
               </Button>
             </DialogActions>
           </Dialog>
@@ -901,6 +1008,54 @@ export function TenantPanelPageNew() {
                 disabled={busy || !consumerName.trim() || !consumerEmail.trim()}
               >
                 Create
+              </Button>
+            </DialogActions>
+          </Dialog>
+
+          <Dialog open={editConsumerOpen} onClose={() => setEditConsumerOpen(false)} maxWidth="sm" fullWidth>
+            <DialogTitle>Edit Consumer</DialogTitle>
+            <DialogContent sx={{ display: 'grid', gap: 2, pt: 2 }}>
+              <TextField label="Name" value={editConsumerName} onChange={(e) => setEditConsumerName(e.target.value)} />
+              <TextField label="Email" value={editConsumerEmail} onChange={(e) => setEditConsumerEmail(e.target.value)} />
+              <TextField
+                label="Tokens granted (resets remaining)"
+                type="number"
+                value={editConsumerTokensGranted}
+                onChange={(e) => setEditConsumerTokensGranted(e.target.value)}
+                inputProps={{ min: 1, step: 1 }}
+              />
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setEditConsumerOpen(false)} disabled={busy}>
+                Cancel
+              </Button>
+              <Button
+                variant="contained"
+                onClick={async () => {
+                  if (!accessToken || !editConsumerId) return
+                  setError(null)
+                  setBusy(true)
+                  try {
+                    const tokensGranted = editConsumerTokensGranted.trim() ? Number(editConsumerTokensGranted) : undefined
+                    await v2TenantUpdateConsumer({
+                      accessToken,
+                      consumerId: editConsumerId,
+                      name: editConsumerName.trim(),
+                      email: editConsumerEmail.trim(),
+                      ...(tokensGranted != null && Number.isFinite(tokensGranted) ? { tokensGranted } : {}),
+                    })
+                    setEditConsumerOpen(false)
+                    await loadConsumers()
+                    await loadBillingOptions()
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : String(e))
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+                disabled={busy || !editConsumerName.trim() || !editConsumerEmail.trim() || !editConsumerId}
+              >
+                Save
               </Button>
             </DialogActions>
           </Dialog>

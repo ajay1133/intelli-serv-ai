@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Alert,
   Autocomplete,
   Box,
   Button,
@@ -38,6 +39,7 @@ import {
   v2AdminListSubscriptions,
   v2AdminListTenants,
   v2AdminListUsageHistory,
+  v2AdminListVendorMcpStats,
   v2AdminListVendorPlans,
   v2AdminListVendors,
   v2AdminOverview,
@@ -46,12 +48,13 @@ import {
   type V2AdminSubscription,
   type V2AdminTenant,
   type V2AdminUsageHistoryItem,
+  type V2AdminVendorMcpStatsItem,
   type V2AdminVendor,
   type V2AdminVendorPlan,
 } from '../api/v2Admin'
 import styles from './AdminPanelPage.module.scss'
 
-type AdminTabKey = 'dashboard' | 'vendors' | 'subscriptions' | 'tenants' | 'consumers' | 'agents' | 'transactions'
+type AdminTabKey = 'dashboard' | 'vendors' | 'subscriptions' | 'plans' | 'tenants' | 'consumers' | 'agents' | 'transactions' | 'mcp-stats'
 
 function toLocalDateValue(date: Date): string {
   const pad2 = (n: number) => String(n).padStart(2, '0')
@@ -73,7 +76,13 @@ export function AdminPanelPage() {
 
   const [email, setEmail] = useState('admin@example.com')
   const [password, setPassword] = useState('TempPassword123!')
-  const [accessToken, setAccessToken] = useState('')
+  const [accessToken, setAccessToken] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_ADMIN_ACCESS) ?? ''
+    } catch {
+      return ''
+    }
+  })
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -105,8 +114,14 @@ export function AdminPanelPage() {
   const [subscriptionsPage, setSubscriptionsPage] = useState(0)
   const [subscriptionsPageSize, setSubscriptionsPageSize] = useState(25)
   const [subscriptionsVendor, setSubscriptionsVendor] = useState<V2AdminVendor | null>(null)
-  const [subscriptionsFrom, setSubscriptionsFrom] = useState('')
+  const [subscriptionsFrom, setSubscriptionsFrom] = useState(() => toLocalDateValue(new Date(Date.now() - 24 * 60 * 60 * 1000)))
   const [subscriptionsTo, setSubscriptionsTo] = useState(() => toLocalDateValue(new Date()))
+
+  const [vendorPlans, setVendorPlans] = useState<V2AdminVendorPlan[]>([])
+  const [vendorPlansTotal, setVendorPlansTotal] = useState(0)
+  const [vendorPlansPage, setVendorPlansPage] = useState(0)
+  const [vendorPlansPageSize, setVendorPlansPageSize] = useState(25)
+  const [vendorPlansVendor, setVendorPlansVendor] = useState<V2AdminVendor | null>(null)
 
   const [createVendorOpen, setCreateVendorOpen] = useState(false)
   const [vendorName, setVendorName] = useState('')
@@ -151,11 +166,19 @@ export function AdminPanelPage() {
   const [txVendor, setTxVendor] = useState<V2AdminVendor | null>(null)
   const [txConsumer, setTxConsumer] = useState<V2AdminConsumer | null>(null)
   const [txAgent, setTxAgent] = useState<V2AdminAgent | null>(null)
-  const [txFrom, setTxFrom] = useState('')
+  const [txFrom, setTxFrom] = useState(() => toLocalDatetimeValue(new Date(Date.now() - 24 * 60 * 60 * 1000)))
   const [txTo, setTxTo] = useState(() => toLocalDatetimeValue(new Date()))
   const [txLimit, setTxLimit] = useState(50)
   const [txItems, setTxItems] = useState<V2AdminUsageHistoryItem[]>([])
   const [txNextCursor, setTxNextCursor] = useState<string | null>(null)
+
+  const [mcpVendor, setMcpVendor] = useState<V2AdminVendor | null>(null)
+  const [mcpFrom, setMcpFrom] = useState(() => '')
+  const [mcpTo, setMcpTo] = useState(() => '')
+  const [mcpPage, setMcpPage] = useState(0)
+  const [mcpPageSize, setMcpPageSize] = useState(25)
+  const [mcpTotal, setMcpTotal] = useState(0)
+  const [mcpItems, setMcpItems] = useState<V2AdminVendorMcpStatsItem[]>([])
   const [txCursor, setTxCursor] = useState<string | null>(null)
   const [txCursorHistory, setTxCursorHistory] = useState<string[]>([])
 
@@ -181,10 +204,7 @@ export function AdminPanelPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loggedIn, tab, hasSubscriptions])
 
-  useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_ADMIN_ACCESS)
-    if (saved) setAccessToken(saved)
-  }, [])
+  // accessToken is initialized from localStorage to avoid a logged-out flash on refresh.
 
   async function loadOverview() {
     if (!loggedIn) return
@@ -247,6 +267,20 @@ export function AdminPanelPage() {
     setSubscriptionsTotal(resp.total)
   }
 
+  async function loadVendorPlans(params?: { page?: number; pageSize?: number }) {
+    if (!loggedIn) return
+    const page = params?.page ?? vendorPlansPage
+    const pageSize = params?.pageSize ?? vendorPlansPageSize
+    const resp = await v2AdminListVendorPlans({
+      accessToken,
+      page,
+      pageSize,
+      vendorId: vendorPlansVendor?.id,
+    })
+    setVendorPlans(resp.items)
+    setVendorPlansTotal(resp.total)
+  }
+
   async function loadTxPage(params?: { cursor?: string | null }) {
     if (!loggedIn) return
     const resp = await v2AdminListUsageHistory({
@@ -262,6 +296,23 @@ export function AdminPanelPage() {
     })
     setTxItems(resp.items)
     setTxNextCursor(resp.nextCursor)
+  }
+
+  async function loadMcpStats(params?: { page?: number; pageSize?: number }) {
+    if (!loggedIn) return
+    const page = params?.page ?? mcpPage
+    const pageSize = params?.pageSize ?? mcpPageSize
+
+    const resp = await v2AdminListVendorMcpStats({
+      accessToken,
+      page,
+      pageSize,
+      vendorId: mcpVendor?.id,
+      from: mcpFrom ? new Date(mcpFrom).toISOString() : undefined,
+      to: mcpTo ? new Date(mcpTo).toISOString() : undefined,
+    })
+    setMcpItems(resp.items)
+    setMcpTotal(resp.total)
   }
 
   async function loadSelectOptions() {
@@ -295,6 +346,10 @@ export function AdminPanelPage() {
         await loadSelectOptions()
         await loadTxPage({ cursor: txCursor })
       }
+      if (tab === 'mcp-stats') {
+        await loadSelectOptions()
+        await loadMcpStats({ page: mcpPage, pageSize: mcpPageSize })
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -321,6 +376,20 @@ export function AdminPanelPage() {
     void loadSubscriptions()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subscriptionsPage, subscriptionsPageSize, subscriptionsVendor, subscriptionsFrom, subscriptionsTo])
+
+  useEffect(() => {
+    if (!loggedIn) return
+    if (tab !== 'mcp-stats') return
+    void loadMcpStats()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mcpPage, mcpPageSize, mcpVendor, mcpFrom, mcpTo])
+
+  useEffect(() => {
+    if (!loggedIn) return
+    if (tab !== 'plans') return
+    void loadVendorPlans()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vendorPlansPage, vendorPlansPageSize, vendorPlansVendor])
 
   function openVendorSubscriptions(vendor: V2AdminVendor) {
     setSubscriptionsVendor(vendor)
@@ -509,13 +578,18 @@ export function AdminPanelPage() {
         .map((s) => s.trim())
         .filter(Boolean)
 
+      if (subscriptionApiKeys.length === 0) {
+        setError('At least one subscription API key is required.')
+        return
+      }
+
       await v2AdminCreateAgent({
         accessToken,
         tenantId: agentTenant.id,
         name: agentName.trim(),
         agentType,
         systemPrompt: agentSystemPrompt,
-        subscriptionApiKeys: subscriptionApiKeys.length ? subscriptionApiKeys : undefined,
+        subscriptionApiKeys,
       })
 
       setCreateAgentOpen(false)
@@ -662,8 +736,8 @@ export function AdminPanelPage() {
 
   const vendorColumns: GridColDef<V2AdminVendor>[] = useMemo(
     () => [
-      { field: 'id', headerName: 'ID', flex: 1, minWidth: 220 },
       { field: 'name', headerName: 'Name', flex: 1, minWidth: 160 },
+      { field: 'email', headerName: 'Email', flex: 1, minWidth: 220 },
       {
         field: 'subscriptionCount',
         headerName: 'Subscriptions',
@@ -703,7 +777,6 @@ export function AdminPanelPage() {
 
   const subscriptionColumns: GridColDef<V2AdminSubscription>[] = useMemo(
     () => [
-      { field: 'id', headerName: 'ID', flex: 1, minWidth: 220 },
       {
         field: 'apiKey',
         headerName: 'Tenant API Key',
@@ -729,16 +802,58 @@ export function AdminPanelPage() {
         headerName: 'Tenant',
         flex: 1,
         minWidth: 200,
-        valueGetter: (_value, row) => row.tenant?.email ?? row.tenant?.name ?? row.tenantId,
+        valueGetter: (_value, row) => row.tenant?.name ?? row.tenantId,
       },
-      { field: 'planId', headerName: 'Plan ID', flex: 1, minWidth: 220 },
+      {
+        field: 'plan',
+        headerName: 'Plan',
+        flex: 1,
+        minWidth: 260,
+        valueGetter: (_value, row) => {
+          const p: any = row.plan
+          if (!p) return row.planId
+          return `${p.tokens} tokens / ${p.validityAmount} ${p.validityUnit} / ${p.cost} ${p.costUnit}`
+        },
+      },
+    ],
+    [],
+  )
+
+  const vendorPlanColumns: GridColDef<V2AdminVendorPlan>[] = useMemo(
+    () => [
+      {
+        field: 'vendor',
+        headerName: 'Vendor',
+        flex: 1,
+        minWidth: 180,
+        valueGetter: (_value, row) => row.vendor?.name ?? row.vendorId,
+      },
+      { field: 'tokens', headerName: 'Tokens', width: 120, type: 'number' },
+      {
+        field: 'validity',
+        headerName: 'Validity',
+        width: 160,
+        valueGetter: (_value, row) => `${row.validityAmount} ${row.validityUnit}`,
+      },
+      {
+        field: 'cost',
+        headerName: 'Cost',
+        width: 140,
+        valueGetter: (_value, row) => `${row.cost} ${row.costUnit}`,
+      },
+      { field: 'status', headerName: 'Status', width: 110 },
+      {
+        field: 'createdAt',
+        headerName: 'Created',
+        width: 190,
+        valueGetter: (_value, row) => row.createdAt,
+      },
     ],
     [],
   )
 
   const tenantColumns: GridColDef<V2AdminTenant>[] = useMemo(
     () => [
-      { field: 'id', headerName: 'ID', flex: 1, minWidth: 220 },
       { field: 'name', headerName: 'Name', flex: 1, minWidth: 160 },
       { field: 'email', headerName: 'Email', flex: 1, minWidth: 200 },
       { field: 'accountType', headerName: 'Type', width: 140 },
@@ -768,7 +883,6 @@ export function AdminPanelPage() {
 
   const consumerColumns: GridColDef<V2AdminConsumer>[] = useMemo(
     () => [
-      { field: 'id', headerName: 'ID', flex: 1, minWidth: 220 },
       { field: 'name', headerName: 'Name', flex: 1, minWidth: 160 },
       { field: 'email', headerName: 'Email', flex: 1, minWidth: 220 },
       { field: 'apiKey', headerName: 'Consumer API Key', flex: 1, minWidth: 260 },
@@ -798,9 +912,14 @@ export function AdminPanelPage() {
 
   const agentColumns: GridColDef<V2AdminAgent>[] = useMemo(
     () => [
-      { field: 'id', headerName: 'ID', flex: 1, minWidth: 220 },
       { field: 'name', headerName: 'Name', flex: 1, minWidth: 160 },
-      { field: 'tenantId', headerName: 'Tenant ID', flex: 1, minWidth: 220 },
+      {
+        field: 'tenant',
+        headerName: 'Tenant',
+        flex: 1,
+        minWidth: 220,
+        valueGetter: (_value, row) => row.tenant?.name ?? row.tenantId,
+      },
       { field: 'agentType', headerName: 'Type', width: 150 },
       { field: 'status', headerName: 'Status', width: 110 },
       {
@@ -834,9 +953,44 @@ export function AdminPanelPage() {
       { field: 'vendor', headerName: 'Vendor', flex: 1, minWidth: 160, valueGetter: (_v, r) => r.vendor?.name ?? '' },
       { field: 'agent', headerName: 'Agent', flex: 1, minWidth: 160, valueGetter: (_v, r) => r.agent?.name ?? '' },
       { field: 'consumer', headerName: 'Consumer', flex: 1, minWidth: 160, valueGetter: (_v, r) => r.consumer?.name ?? '' },
+      { field: 'vendorHttpStatus', headerName: 'HTTP', width: 90, type: 'number' },
+      { field: 'latencyMs', headerName: 'Latency (ms)', width: 120, type: 'number' },
+      { field: 'errorCode', headerName: 'Error code', width: 140 },
+      { field: 'errorMessage', headerName: 'Error message', flex: 1, minWidth: 200 },
       { field: 'tokensUsed', headerName: 'Tokens', width: 110, type: 'number' },
       { field: 'incurredCost', headerName: 'Cost', width: 130 },
       { field: 'dataType', headerName: 'Type', width: 110 },
+      { field: 'responseText', headerName: 'Response', flex: 2, minWidth: 260 },
+    ],
+    [],
+  )
+
+  const mcpColumns: GridColDef<V2AdminVendorMcpStatsItem>[] = useMemo(
+    () => [
+      { field: 'vendorName', headerName: 'Vendor', flex: 1, minWidth: 200 },
+      { field: 'provider', headerName: 'Provider', width: 120 },
+      { field: 'requests', headerName: 'Requests', width: 110, type: 'number' },
+      {
+        field: 'successPct',
+        headerName: 'Success %',
+        width: 120,
+        valueGetter: (_v, r) => (typeof r.successPct === 'number' ? r.successPct : 0),
+        renderCell: (p) => <>{typeof p.value === 'number' ? `${p.value.toFixed(1)}%` : ''}</>,
+      },
+      {
+        field: 'timedOutPct',
+        headerName: 'Timed out %',
+        width: 130,
+        valueGetter: (_v, r) => (typeof r.timedOutPct === 'number' ? r.timedOutPct : 0),
+        renderCell: (p) => <>{typeof p.value === 'number' ? `${p.value.toFixed(1)}%` : ''}</>,
+      },
+      { field: 'avgLatencyMs', headerName: 'Avg latency (ms)', width: 140, type: 'number' },
+      { field: 'lastResponseAt', headerName: 'Last response', width: 180 },
+      { field: 'lastStatus', headerName: 'Last status', width: 120 },
+      { field: 'lastVendorHttpStatus', headerName: 'Last HTTP', width: 110, type: 'number' },
+      { field: 'lastLatencyMs', headerName: 'Last latency', width: 130, type: 'number' },
+      { field: 'lastErrorCode', headerName: 'Last error', width: 140 },
+      { field: 'lastResponseText', headerName: 'Last response text', flex: 2, minWidth: 260 },
     ],
     [],
   )
@@ -898,16 +1052,23 @@ export function AdminPanelPage() {
           <Tab value="dashboard" label="Dashboard" />
           <Tab value="vendors" label="Vendors" />
           <Tab value="subscriptions" label="Subscriptions" />
+          <Tab value="plans" label="Subscription Plans" />
           <Tab value="tenants" label="Tenants" />
           <Tab value="consumers" label="Consumers" />
           <Tab value="agents" label="AI Agents" />
           {hasSubscriptions ? <Tab value="transactions" label="Transactions" /> : null}
+          {hasSubscriptions ? <Tab value="mcp-stats" label="Mocked MCP servers" /> : null}
         </Tabs>
       </Box>
 
       <div className={styles.content}>
         <Paper className={styles.card} elevation={1}>
           <Box p={3}>
+            {error ? (
+              <Box mb={2}>
+                <Alert severity="error">{error}</Alert>
+              </Box>
+            ) : null}
             {tab === 'dashboard' ? (
               <>
                 <div className={styles.tabHeader}>
@@ -964,9 +1125,6 @@ export function AdminPanelPage() {
                 <div className={styles.tabHeader}>
                   <Typography variant="h5">Subscriptions</Typography>
                   <div className={styles.tabHeaderActions}>
-                    <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setCreateVendorPlanOpen(true)} disabled={busy}>
-                      Create Plan
-                    </Button>
                     <Button variant="contained" startIcon={<AddIcon />} onClick={() => void openCreateSubscription()} disabled={busy}>
                       Create Subscription
                     </Button>
@@ -1029,6 +1187,55 @@ export function AdminPanelPage() {
                     onPaginationModelChange={(m) => {
                       setSubscriptionsPage(m.page)
                       setSubscriptionsPageSize(m.pageSize)
+                    }}
+                    pageSizeOptions={[10, 25, 50, 100]}
+                    disableRowSelectionOnClick
+                    loading={busy}
+                  />
+                </div>
+              </>
+            ) : null}
+
+            {tab === 'plans' ? (
+              <>
+                <div className={styles.tabHeader}>
+                  <Typography variant="h5">Subscription Plans</Typography>
+                  <div className={styles.tabHeaderActions}>
+                    <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateVendorPlanOpen(true)} disabled={busy}>
+                      Create Plan
+                    </Button>
+                  </div>
+                </div>
+
+                <div className={styles.filtersGrid}>
+                  <Autocomplete
+                    options={vendorOptions}
+                    value={vendorPlansVendor}
+                    onChange={(_e, v) => {
+                      setVendorPlansVendor(v)
+                      setVendorPlansPage(0)
+                    }}
+                    getOptionLabel={(o) => o.name}
+                    isOptionEqualToValue={(a, b) => a.id === b.id}
+                    renderInput={(params) => <TextField {...params} label="Vendor" size="small" fullWidth />}
+                    disabled={busy}
+                  />
+                  <div />
+                  <div />
+                  <div />
+                </div>
+
+                <div className={styles.tableWrap}>
+                  <DataGrid
+                    rows={vendorPlans}
+                    columns={vendorPlanColumns}
+                    getRowId={(r) => r.id}
+                    paginationMode="server"
+                    rowCount={vendorPlansTotal}
+                    paginationModel={{ page: vendorPlansPage, pageSize: vendorPlansPageSize }}
+                    onPaginationModelChange={(m) => {
+                      setVendorPlansPage(m.page)
+                      setVendorPlansPageSize(m.pageSize)
                     }}
                     pageSizeOptions={[10, 25, 50, 100]}
                     disableRowSelectionOnClick
@@ -1141,7 +1348,7 @@ export function AdminPanelPage() {
                     options={tenantOptions}
                     value={txTenant}
                     onChange={(_e, v) => setTxTenant(v)}
-                    getOptionLabel={(o) => `${o.name} (${o.email})`}
+                    getOptionLabel={(o) => o.name}
                     renderInput={(params) => <TextField {...params} label="Tenant" size="small" fullWidth />}
                     disabled={busy}
                   />
@@ -1165,7 +1372,7 @@ export function AdminPanelPage() {
                     options={consumerOptions}
                     value={txConsumer}
                     onChange={(_e, v) => setTxConsumer(v)}
-                    getOptionLabel={(o) => `${o.name} (${o.email})`}
+                    getOptionLabel={(o) => o.name}
                     renderInput={(params) => <TextField {...params} label="Consumer" size="small" fullWidth />}
                     disabled={busy}
                   />
@@ -1216,11 +1423,76 @@ export function AdminPanelPage() {
               </>
             ) : null}
 
-            {error ? (
-              <Box mt={2}>
-                <Typography color="error">{error}</Typography>
-              </Box>
+            {tab === 'mcp-stats' ? (
+              <>
+                <div className={styles.tabHeader}>
+                  <Typography variant="h5">Mocked vendor MCP servers</Typography>
+                </div>
+
+                <div className={styles.filtersGrid}>
+                  <Autocomplete
+                    options={vendorOptions}
+                    value={mcpVendor}
+                    onChange={(_e, v) => {
+                      setMcpVendor(v)
+                      setMcpPage(0)
+                    }}
+                    getOptionLabel={(o) => o.name}
+                    renderInput={(params) => <TextField {...params} label="Vendor" size="small" fullWidth />}
+                    disabled={busy}
+                  />
+
+                  <TextField
+                    label="From"
+                    type="datetime-local"
+                    size="small"
+                    fullWidth
+                    value={mcpFrom}
+                    onChange={(e) => {
+                      setMcpFrom(e.target.value)
+                      setMcpPage(0)
+                    }}
+                    disabled={busy}
+                    InputLabelProps={{ shrink: true }}
+                  />
+
+                  <TextField
+                    label="To"
+                    type="datetime-local"
+                    size="small"
+                    fullWidth
+                    value={mcpTo}
+                    onChange={(e) => {
+                      setMcpTo(e.target.value)
+                      setMcpPage(0)
+                    }}
+                    disabled={busy}
+                    InputLabelProps={{ shrink: true }}
+                  />
+
+                  <div />
+                </div>
+
+                <div className={styles.tableWrap}>
+                  <DataGrid
+                    rows={mcpItems}
+                    columns={mcpColumns}
+                    getRowId={(r) => r.vendorId}
+                    paginationMode="server"
+                    rowCount={mcpTotal}
+                    paginationModel={{ page: mcpPage, pageSize: mcpPageSize }}
+                    onPaginationModelChange={(m) => {
+                      setMcpPage(m.page)
+                      setMcpPageSize(m.pageSize)
+                    }}
+                    pageSizeOptions={[10, 25, 50, 100]}
+                    disableRowSelectionOnClick
+                    loading={busy}
+                  />
+                </div>
+              </>
             ) : null}
+
           </Box>
         </Paper>
       </div>
@@ -1329,7 +1601,7 @@ export function AdminPanelPage() {
                 options={tenantOptions}
                 value={consumerTenant}
                 onChange={(_e, v) => setConsumerTenant(v)}
-                getOptionLabel={(o) => `${o.name} (${o.email})`}
+                getOptionLabel={(o) => o.name}
                 renderInput={(params) => <TextField {...params} label="Tenant" />}
                 disabled={busy}
               />
@@ -1375,7 +1647,7 @@ export function AdminPanelPage() {
                 options={tenantOptions}
                 value={agentTenant}
                 onChange={(_e, v) => setAgentTenant(v)}
-                getOptionLabel={(o) => `${o.name} (${o.email})`}
+                getOptionLabel={(o) => o.name}
                 renderInput={(params) => <TextField {...params} label="Tenant" />}
                 disabled={busy}
               />
@@ -1407,7 +1679,7 @@ export function AdminPanelPage() {
             <div className={styles.gridItem12}>
               <TextField
                 fullWidth
-                label="Subscription API keys (optional, CSV)"
+                label="Subscription API keys (required CSV)"
                 value={agentSubscriptionApiKeysCsv}
                 onChange={(e) => setAgentSubscriptionApiKeysCsv(e.target.value)}
                 disabled={busy}
@@ -1419,7 +1691,11 @@ export function AdminPanelPage() {
           <Button onClick={() => setCreateAgentOpen(false)} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="contained" onClick={() => void submitCreateAgent()} disabled={busy || !agentTenant || !agentName.trim() || !agentSystemPrompt.trim()}>
+          <Button
+            variant="contained"
+            onClick={() => void submitCreateAgent()}
+            disabled={busy || !agentTenant || !agentName.trim() || !agentSystemPrompt.trim() || !agentSubscriptionApiKeysCsv.trim()}
+          >
             Create
           </Button>
         </DialogActions>
@@ -1516,7 +1792,7 @@ export function AdminPanelPage() {
                 options={tenantOptions}
                 value={subTenant}
                 onChange={(_e, v) => setSubTenant(v)}
-                getOptionLabel={(o) => `${o.name} (${o.email})`}
+                getOptionLabel={(o) => o.name}
                 renderInput={(params) => <TextField {...params} label="Tenant" />}
                 disabled={busy}
               />

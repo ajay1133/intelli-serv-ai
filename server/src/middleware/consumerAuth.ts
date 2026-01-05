@@ -4,7 +4,7 @@ import { HttpError } from '../lib/httpErrors.js'
 
 export type ConsumerContext = {
   consumerId: string
-  apiKey: string
+  tenantId: string
 }
 
 declare global {
@@ -24,6 +24,6 @@ export async function requireConsumer(req: Request, _res: Response, next: NextFu
     return next(new HttpError(401, 'INVALID_CONSUMER_API_KEY', 'Invalid consumer API key'))
   }
 
-  req.consumer = { consumerId: consumer.id, apiKey }
+  req.consumer = { consumerId: consumer.id, tenantId: consumer.tenantId }
   return next()
 }

@@ -66,6 +66,10 @@ export type V2ConsumerUsageHistoryItem = {
   dataType: 'TEXT' | 'AUDIO'
   prompt: string | null
   responseText: string | null
+  vendorHttpStatus?: number | null
+  latencyMs?: number | null
+  errorCode?: string | null
+  errorMessage?: string | null
   tokensUsed: number
   incurredCost: string
   incurredCostUnit: 'USD' | 'EUR'

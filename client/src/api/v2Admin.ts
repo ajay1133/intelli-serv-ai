@@ -256,6 +256,10 @@ export type V2AdminUsageHistoryItem = {
   dataType: 'TEXT' | 'AUDIO'
   prompt: string
   responseText: string | null
+  vendorHttpStatus?: number | null
+  latencyMs?: number | null
+  errorCode?: string | null
+  errorMessage?: string | null
   tokensUsed: number
   incurredCost: string
   incurredCostUnit: 'USD' | 'EUR'
@@ -285,6 +289,43 @@ export async function v2AdminListUsageHistory(params: {
 
   const url = `/v2/admin/usage${qs.toString() ? `?${qs.toString()}` : ''}`
   return apiFetch<{ items: V2AdminUsageHistoryItem[]; nextCursor: string | null }>(url, {
+    headers: { authorization: `Bearer ${params.accessToken}` },
+  })
+}
+
+export type V2AdminVendorMcpStatsItem = {
+  vendorId: string
+  vendorName: string
+  provider: string
+  requests: number
+  successPct: number
+  timedOutPct: number
+  avgLatencyMs: number | null
+  lastResponseAt: string | null
+  lastStatus: string | null
+  lastVendorHttpStatus: number | null
+  lastLatencyMs: number | null
+  lastErrorCode: string | null
+  lastResponseText: string | null
+}
+
+export async function v2AdminListVendorMcpStats(params: {
+  accessToken: string
+  page?: number
+  pageSize?: number
+  vendorId?: string
+  from?: string
+  to?: string
+}): Promise<{ total: number; items: V2AdminVendorMcpStatsItem[] }> {
+  const qs = new URLSearchParams()
+  if (params.page != null) qs.set('page', String(params.page))
+  if (params.pageSize != null) qs.set('pageSize', String(params.pageSize))
+  if (params.vendorId) qs.set('vendorId', params.vendorId)
+  if (params.from) qs.set('from', params.from)
+  if (params.to) qs.set('to', params.to)
+
+  const url = `/v2/admin/vendor-mcp-stats${qs.toString() ? `?${qs.toString()}` : ''}`
+  return apiFetch<{ total: number; items: V2AdminVendorMcpStatsItem[] }>(url, {
     headers: { authorization: `Bearer ${params.accessToken}` },
   })
 }
